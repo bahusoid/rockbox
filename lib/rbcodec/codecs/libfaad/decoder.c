@@ -23,7 +23,8 @@
 ** For more info contact Ahead Software through Mpeg4AAClicense@nero.com.
 **
 **/
-
+//#define LOGF_ENABLE
+//#include "logf.h"
 #include "common.h"
 #include "structs.h"
 
