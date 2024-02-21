@@ -50,7 +50,8 @@
 
 #define MAX_BOOKMARKS 10
 #define MAX_BOOKMARK_SIZE  350
-#define RECENT_BOOKMARK_FILE ROCKBOX_DIR "/most-recent.bmark"
+#define RECENT_BOOKMARK_FILE_NAME "/most-recent.bmark"
+#define RECENT_BOOKMARK_FILE ROCKBOX_DIR RECENT_BOOKMARK_FILE_NAME
 #define BOOKMARK_IGNORE "/bookmark.ignore"
 #define BOOKMARK_UNIGNORE "/bookmark.unignore"
 
@@ -163,6 +164,34 @@ static bool bookmark_get_playlist_and_track_hash(const char *bookmark,
 
 
     return true;
+}
+
+static char* get_mrb_path(void)
+{
+    char *dirbuf = global_temp_buffer;
+    int dirbuf_sz = TEMP_BUF_SIZE;
+    char *pl_dir = NULL;
+
+    /* directory config is of the format: "dir: /path/to/dir" */
+    if (global_settings.playlist_catalog_dir[0] != '\0')
+    {
+        pl_dir = global_settings.playlist_catalog_dir;
+    }
+    else {
+        return RECENT_BOOKMARK_FILE;
+    }
+    /* remove duplicate leading '/' */
+    if ((pl_dir[1] == '/' && pl_dir[0] == '/') || !dir_exists(pl_dir))
+    {
+        return RECENT_BOOKMARK_FILE;
+    }
+    int size = strlcpy(dirbuf, pl_dir, dirbuf_sz);
+    if(size > 0 && dirbuf[size-1] == PATH_SEPCH)
+    {
+        --size;
+    }
+    strlcpy(dirbuf + size, RECENT_BOOKMARK_FILE_NAME, dirbuf_sz - size);
+    return dirbuf;
 }
 
 /* ----------------------------------------------------------------------- */
@@ -637,7 +666,7 @@ static bool write_bookmark(unsigned int flags)
         {
             /* since we use the same buffer bookmark needs created each time */
             bm = create_bookmark(&name, &namelen, &resume_info);
-            ret = add_bookmark(RECENT_BOOKMARK_FILE, bm, true);
+            ret = add_bookmark(get_mrb_path(), bm, true);
         }
 
         /* writing the directory bookmark */
@@ -1000,7 +1029,7 @@ static int select_bookmark(const char* bookmark_file_name,
     bookmarks->start = 0;
     bookmarks->total_count = 0;
     bookmarks->show_playlist_name
-        = (strcmp(bookmark_file_name, RECENT_BOOKMARK_FILE) == 0);
+        = (strcmp(bookmark_file_name, get_mrb_path()) == 0);
 
     gui_synclist_init(&list, &get_bookmark_info,
                       (void*) bookmarks, false, 2, NULL);
@@ -1222,7 +1251,7 @@ bool bookmark_mrb_load()
     bool ret = false;
 
     push_current_activity(ACTIVITY_BOOKMARKSLIST);
-    select_bookmark(RECENT_BOOKMARK_FILE, false, &bookmark);
+    select_bookmark(get_mrb_path(), false, &bookmark);
     if (bookmark != NULL)
     {
         ret = play_bookmark(bookmark);
