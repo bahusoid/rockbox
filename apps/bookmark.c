@@ -194,6 +194,12 @@ static char* get_mrb_path(void)
     return dirbuf;
 }
 
+bool bookmark_mrb_autoload(void)
+{
+    char max_path[MAX_PATH];
+    return bookmark_load(get_mrb_path(max_path, MAX_PATH), true);
+}
+
 /* ----------------------------------------------------------------------- */
 /* This function takes a bookmark and parses it.  This function also       */
 /* validates the bookmark.  Valid filenamebuf indicates whether            */
