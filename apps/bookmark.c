@@ -1267,6 +1267,15 @@ bool bookmark_mrb_load()
     return ret;
 }
 
+int get_autocreatebookmark(void)
+{
+    if(!global_settings.alt_settings_enable)
+        return global_settings.autocreatebookmark;
+    struct mp3entry *id3 = audio_current_track();
+    init_alt_settings(id3);
+    return id3->altsettings == ALTSETTINGS_TRUE? global_settings.alt_autocreatebookmark : global_settings.autocreatebookmark;
+}
+
 /* ----------------------------------------------------------------------- */
 /* This function handles an autobookmark creation.  This is an interface   */
 /* function.                                                               */
