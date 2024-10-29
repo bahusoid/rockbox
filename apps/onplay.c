@@ -206,7 +206,7 @@ static void playing_time(void)
 #ifdef HAVE_ALBUMART
 static void view_album_art(void)
 {
-    plugin_load(VIEWERS_DIR"/imageviewer.rock", NULL);
+    plugin_load(VIEWERS_DIR"/imageviewer.rock", selected_file.path);
 }
 #endif
 
@@ -853,6 +853,11 @@ static int browse_id3_wrapper(void)
 MENUITEM_FUNCTION(browse_id3_item, MENU_FUNC_CHECK_RETVAL, ID2P(LANG_MENU_SHOW_ID3_INFO),
                   browse_id3_wrapper, NULL, Icon_NOICON);
 
+#ifdef HAVE_ALBUMART
+MENUITEM_FUNCTION(view_album_art_item, 0, ID2P(LANG_VIEW_ALBUMART),
+                  view_album_art, NULL, Icon_NOICON);
+#endif
+
 static int clipboard_delete_selected_fileobject(void)
 {
     int rc = delete_fileobject(selected_file.path);
@@ -1183,11 +1188,14 @@ static int clipboard_callback(int action,
                 if (this_item == &clipboard_cut_item ||
                     this_item == &clipboard_copy_item)
                 {
-                    if (*tree_get_context()->dirfilter != SHOW_M3U)
-                        return action;
+                    if (*tree_get_context()->dirfilter != SHOW_M3U)return action;
                 }
                 else if (this_item == &rename_file_item ||
-                    (this_item == &track_info_item &&
+                ((this_item == &track_info_item
+#ifdef HAVE_ALBUMART
+                    || this_item == &view_album_art_item
+#endif
+                    ) &&
                         (selected_file.attr & FILE_ATTR_MASK) == FILE_ATTR_AUDIO) ||
                     (this_item == &properties_item &&
                         (selected_file.attr & FILE_ATTR_MASK) != FILE_ATTR_AUDIO) ||
@@ -1300,6 +1308,9 @@ MAKE_ONPLAYMENU( tree_onplay_menu, ID2P(LANG_ONPLAY_MENU_TITLE),
            &set_backdrop_item,
 #endif
            &add_to_faves_item, &set_as_dir_menu, &file_menu, &sort_playlists,
+#ifdef HAVE_ALBUMART
+        &view_album_art_item,
+#endif
          );
 
 static int onplaymenu_callback(int action,
