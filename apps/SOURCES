@@ -302,6 +302,8 @@ keymaps/keymap-surfansf28.c
 keymaps/keymap-rgnano.c
 #elif CONFIG_KEYPAD == N3DS_PAD
 keymaps/keymap-3ds.c
+#elif defined(HIBY_R1)
+keymaps/keymap-hibyr1.c
 #elif CONFIG_KEYPAD == HIBY_R3PROII_PAD
 keymaps/keymap-hibyr3proii.c
 #elif CONFIG_KEYPAD == HIDIZS_AP80MAX_PAD
