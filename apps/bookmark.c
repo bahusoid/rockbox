@@ -93,6 +93,35 @@ struct resume_info{
     int  speed;
 };
 
+static char last_mount_path[15] = {0,};
+
+/* ----------------------------------------------------------------------- */
+/* Check if path has a specially named mount folder like /<microSD1>/       */
+/* Returns true if mount path exists in the path                           */
+/* ----------------------------------------------------------------------- */
+static bool is_mount_path(const char *path)
+{
+    return path && path[1] == '<' && path[0] == '/';
+}
+
+/* ----------------------------------------------------------------------- */
+/* Extract mount path from a path with special mount folder                */
+/* Returns true if mount path was extracted                                */
+/* ----------------------------------------------------------------------- */
+static bool extract_mount_path(const char *path)
+{
+    if (!is_mount_path(path))
+        return false;
+    const char *end = strchr(path + 2, '/');
+    if (!end)
+        return false;
+    size_t len = end - path;
+    if (len >= sizeof(last_mount_path))
+        return false;
+    strmemccpy(last_mount_path, path, len + 1);
+    return true;
+}
+
 /* Temp buffer used for reading, create_bookmark and filename creation */
 #define TEMP_BUF_SIZE (MAX(MAX_BOOKMARK_SIZE, MAX_PATH + 1))
 static char global_temp_buffer[TEMP_BUF_SIZE];
@@ -1007,6 +1036,8 @@ static int select_bookmark(const char* bookmark_file_name,
                            bool show_dont_resume,
                            char** selected_bookmark)
 {
+    extract_mount_path(bookmark_file_name);
+
     //TODO: extract to method and reuse in cycle
     int count = get_bookmark_count(bookmark_file_name);
     if (count < 1)
@@ -1165,6 +1196,25 @@ static bool play_bookmark(const char* bookmark)
 #endif
         if (!warn_on_pl_erase())
             return false;
+
+        char* resume_file = global_temp_buffer;
+        if ( (last_mount_path[0] != '\0' || is_mount_path(resume_file))
+            && !file_exists(resume_file))
+        {
+            if (is_mount_path(resume_file))
+            {
+                resume_file = strchr(resume_file+2,'/');
+            }
+            else
+            {
+                if (last_mount_path[0] != '\0')
+                {
+                    memmove(resume_file + strlen(last_mount_path), resume_file,strlen(resume_file) + 1);
+                    memcpy(resume_file, last_mount_path, strlen(last_mount_path));
+                }
+            }
+        }
+
         bool success = bookmark_play(global_temp_buffer, resume_info.resume_index,
                              resume_info.resume_elapsed, resume_info.resume_offset,
                              resume_info.resume_seed, fnamebuf);
@@ -1369,6 +1419,7 @@ bool bookmark_load(const char* file, bool autoload)
     logf("%s", __func__);
     int  fd;
     char* bookmark = NULL;
+    extract_mount_path(file);
 
     if(autoload)
     {
