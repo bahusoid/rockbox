@@ -81,7 +81,7 @@ static struct configdata config[] =
     { TYPE_BOOL, 0, 1, { .bool_p = &settings.hide_info }, "Hide Info", NULL },
 };
 
-static void cb_progress(int current, int total);
+static bool cb_progress(int current, int total);
 
 static struct imgdec_api iv_api = {
     .settings = &settings,
@@ -448,7 +448,7 @@ static int ask_and_get_audio_buffer(const char *filename)
 #endif /* USE_PLUG_BUF */
 
 /* callback updating a progress meter while image decoding */
-static void cb_progress(int current, int total)
+static bool cb_progress(int current, int total)
 {
     /* do not yield or update the progress bar if we did so too recently */
     long now = *rb->current_tick;
@@ -457,12 +457,15 @@ static void cb_progress(int current, int total)
         next_progress_tick = now + HZ/4; /* delay by 250ms initially */
 
     if(!TIME_AFTER(now, next_progress_tick))
-        return;
+        return true;
 
-    /* limit to 20fps */
-    next_progress_tick = now + HZ/20;
     /* limit to 1/3 sec */
     next_progress_tick = now + HZ/3;
+    if (rb->action_userabort(TIMEOUT_NOBLOCK))
+    {
+        //rb->splash(HZ, ID2P(LANG_ABORTING));
+        return false;
+    }
 
 #ifndef USEGSLIB
     /* in slideshow mode, keep gui interference to a minimum */
@@ -479,6 +482,7 @@ static void cb_progress(int current, int total)
     }
 
     rb->yield(); /* be nice to the other threads */
+    return true;
 }
 
 #define VSCROLL (LCD_HEIGHT/8)
