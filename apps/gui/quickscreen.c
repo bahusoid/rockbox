@@ -451,6 +451,7 @@ static void quickscreen_main(struct quickscreen * qs)
 #ifdef HAVE_TOUCHSCREEN
     action_gesture_reset();
 #endif
+    action_wait_for_release();
     while (true)
     {
         button = get_action(CONTEXT_QUICKSCREEN, HZ/5);
@@ -478,7 +479,7 @@ static void quickscreen_main(struct quickscreen * qs)
             if (qs->volume_item < QUICKSCREEN_ITEM_COUNT)
                 quickscreen_update(qs, qs->volume_item);
         }
-        else if (button == ACTION_STD_CONTEXT)
+        else if (button == ACTION_STD_CONTEXT || button == ACTION_QS_SHORTCUTS)
         {
             qs->result |= QUICKSCREEN_GOTO_SHORTCUTS_MENU;
             break;
