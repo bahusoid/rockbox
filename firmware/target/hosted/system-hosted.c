@@ -92,7 +92,7 @@ static void sig_handler(int sig, siginfo_t *siginfo, void *context)
 
 void power_off(void)
 {
-    backlight_hw_off();
+    backlight_hw_on();
     button_close_device();
     sync();
     system("/sbin/poweroff");
