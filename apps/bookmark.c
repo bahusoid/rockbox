@@ -436,9 +436,7 @@ static bool add_bookmark(const char* bookmark_file_name,
     }
     close(temp_bookmark_file);
 
-    remove(bookmark_file_name);
-    rename(fnamebuf, bookmark_file_name);
-
+    rename_temp_file(fnamebuf, bookmark_file_name);;
     return true;
 }
 
