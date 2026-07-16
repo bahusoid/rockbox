@@ -164,6 +164,20 @@ static inline bool usb_do_screendump(void)
     return false;
 }
 
+#ifdef HAVE_USB_POWER
+int usb_get_mode(void)
+{
+    return usb_mode;
+}
+void usb_set_mode(int mode)
+{
+    usb_mode = mode;
+#if defined(HIBY_R3PROII) || defined(HIBY_R1)
+    hiby_set_usb_mode(mode);
+#endif
+}
+#endif
+
 #ifdef USB_FIREWIRE_HANDLING
 static inline bool usb_reboot_button(void)
 {
