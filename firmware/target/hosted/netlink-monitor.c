@@ -25,7 +25,6 @@
 #include <sys/socket.h>
 #include <linux/netlink.h>
 #include <poll.h>
-
 #include "tick.h"
 
 static int netlink_fd = -1;
@@ -35,6 +34,7 @@ static bool state_lin = false;
 static long last_device_event = 0;
 static long last_battery_event = 0;
 static bool initialized = false;
+int hiby_get_outputs(void);
 
 static int read_sysfs_state(const char *path)
 {
@@ -145,7 +145,7 @@ int hiby_has_valid_output(void) {
 
 bool headphones_inserted(void)
 {
-    return hiby_has_valid_output();
+    return hiby_get_outputs();
 }
 
 bool lineout_inserted(void)

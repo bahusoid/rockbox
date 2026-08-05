@@ -188,23 +188,53 @@ int hiby_get_outputs(void){
     return ps;
 }
 
+void set_inline_remote(bool on)
+{
+    sysfs_set_string("/sys/devices/platform/earpods_adc/earpods_adc/earpods_adc_sw", on ? "on" : "off");
+}
+
+void handle_inline_remote(int ps)
+{
+    if (!global_settings.inline_remote)
+        return;
+
+    //Enable/disable inline controls(OF also uses ps = 5 for inline controls)
+    if (ps == 2)
+    {
+        set_inline_remote(true); 
+    } else if (last_ps == 2)
+    {
+        set_inline_remote(false); 
+    }
+}
+
+void inline_remote_setting_cb(bool on)
+{
+    if (hiby_has_valid_output() == 2)
+        set_inline_remote(on);
+}
+
 void hiby_set_output(int ps)
 {
     if (!hw_init || muted) return;
-
-    // Default to headset if nothing was ever inserted; otherwise, R3 Pro II crashes on playback
-    if (ps == 0)
-    {
-        ps = last_ps > 0 ? last_ps : 2;
-    }
 
     if (last_ps != ps)
     {
         logf("set out %d/%d", ps, last_ps);
         /* Output port switch */
+        long port = ps;
+        // Default to headset if nothing was ever inserted; otherwise, R3 Pro II crashes on playback
+        if (ps == 0 && last_ps <= 0)
+            port = 2;
+
+        if (port)
+        {
+            alsa_controls_set_ints("Output Port Switch", 1, &port);
+            audiohw_set_volume(vol_l_hw, vol_r_hw);
+        }
+
+        handle_inline_remote(ps);
         last_ps = ps;
-        alsa_controls_set_ints("Output Port Switch", 1, &last_ps);
-        audiohw_set_volume(vol_l_hw, vol_r_hw);
     }
 }
 

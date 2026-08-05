@@ -80,7 +80,7 @@
 #ifdef HAVE_GENERAL_PURPOSE_LED
 #include "led-general-purpose.h"
 #endif
-
+#include "settings_callbacks.h"
 #ifndef __PCTOOL__
 #include "open_plugin.h"
 struct user_settings global_settings;
@@ -1175,6 +1175,10 @@ void settings_apply(bool read_disk)
 #if ((CONFIG_BATTERY_MEASURE & VOLTAGE_MEASURE))
     set_shutoff_percent(global_settings.low_battery_poweroff_percent);
 #endif
+#ifdef HAVE_INLINE_REMOTE
+    inline_remote_setting_cb(global_settings.inline_remote);
+#endif
+    
     /* This should stay last */
 #if defined(HAVE_RECORDING)
     enc_global_settings_apply();

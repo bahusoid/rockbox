@@ -38,7 +38,7 @@
 #define BUTTON_VOL_DOWN             1 << 9
 
 //Max up to 22 buttons (10 are reserved for touchscreen virtual buttons)
-#define  BUTTON_LAST_MAIN    BUTTON_VOL_DOWN
+#define  BUTTON_LAST_MAIN    (BUTTON_VOL_DOWN)
 
 #define BUTTON_MAIN                ((BUTTON_POWER|BUTTON_RIGHT|BUTTON_LEFT|BUTTON_UP|BUTTON_DOWN)|(BUTTON_PREV|BUTTON_NEXT|BUTTON_PLAY|BUTTON_VOL_UP|BUTTON_VOL_DOWN))
 
@@ -55,6 +55,7 @@
 #define BUTTON_BOTTOMRIGHT  BUTTON_LAST_MAIN << 9
 
 #define BUTTON_TOUCH        BUTTON_LAST_MAIN << 10
+#define BUTTON_DELAY_RELEASE (BUTTON_LAST_MAIN << 11)
 
 
 /* Software power-off */

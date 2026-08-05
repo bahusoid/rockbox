@@ -76,7 +76,7 @@
 #include "iap-usb.h"
 
 #include "voice_thread.h"
-
+#include "settings_callbacks.h"
 #if defined(DX50) || defined(DX90)
 #include "governor-ibasso.h"
 #endif
@@ -2702,6 +2702,9 @@ const struct settings_list settings[] = {
     OFFON_SETTING(0, playback_log, LANG_LOGGING, false, "play log", NULL),
 #if defined(HAVE_GENERAL_PURPOSE_LED)
     OFFON_SETTING(0, use_led_indicators, LANG_USE_LED_INDICATORS, false, "LED indicators", NULL),
+#endif
+#ifdef HAVE_INLINE_REMOTE
+    OFFON_SETTING(0, inline_remote, LANG_INLINE_REMOTE, true, "inline remote", inline_remote_setting_cb),
 #endif
 };
 

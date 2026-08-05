@@ -10,4 +10,8 @@
 #define HAVE_USB_POWER
 #define MODERN_TOUCH_UI
 
+#if !defined(BOOTLOADER) && !defined(SIMULATOR)
+#define HAVE_INLINE_REMOTE
+#endif
+
 #include "hibylinux.h"

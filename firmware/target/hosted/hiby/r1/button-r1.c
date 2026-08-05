@@ -103,9 +103,8 @@ static int remote_button_map(int keycode)
 
 int button_map_with_id(int keycode, int id)
 {
-    //TODO: Decide how to handle earpod_adc
     if (id < 3)
         return hw_button_map(keycode);
 
-    return remote_button_map(keycode);
+    return remote_button_map(keycode) | (id == 3 ? BUTTON_DELAY_RELEASE : 0);
 }

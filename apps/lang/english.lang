@@ -17948,3 +17948,17 @@
     *: "Move Item to Bottom"
   </voice>
 </phrase>
+<phrase>
+  id: LANG_INLINE_REMOTE
+  desc: in playback settings menu
+  user: core
+  <source>
+    *: "Inline Remote"
+  </source>
+  <dest>
+    *: "Inline Remote"
+  </dest>
+  <voice>
+    *: "Inline Remote"
+  </voice>
+</phrase>

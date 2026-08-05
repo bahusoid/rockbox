@@ -166,6 +166,9 @@ MENUITEM_SETTING(unplug_autoresume, &global_settings.unplug_autoresume, NULL);
 MAKE_MENU(unplug_menu, ID2P(LANG_HEADPHONE_UNPLUG), 0, Icon_NOICON,
           &unplug_mode, &unplug_autoresume);
 #endif
+#ifdef HAVE_INLINE_REMOTE
+MENUITEM_SETTING(inline_remote, &global_settings.inline_remote, NULL);
+#endif
 //This one to alt
 MENUITEM_SETTING(skip_length, &global_settings.skip_length, NULL);
 MENUITEM_SETTING(prevent_skip, &global_settings.prevent_skip, NULL);
@@ -202,6 +205,9 @@ MAKE_MENU(playback_settings,ID2P(LANG_PLAYBACK),0,
           &next_folder, &constrain_next_folder, &cuesheet
 #ifdef HAVE_HEADPHONE_DETECTION
          ,&unplug_menu
+#endif
+#ifdef HAVE_INLINE_REMOTE
+          ,&inline_remote
 #endif
          ,&skip_length, &prevent_skip
           ,&rewind_across_tracks
