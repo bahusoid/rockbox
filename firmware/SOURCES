@@ -181,8 +181,7 @@ target/hosted/hiby/hibylinux_codec.c
 
 #if defined(HIBY_R1) && !defined(SIMULATOR)
 target/hosted/hiby/usb-hiby-gadget.c
-target/hosted/hiby/r1/button-r1.c
-target/hosted/hiby/r1/powermgmt-r1.c
+target/hosted/hiby/r1/button-r1t-r1.c
 target/hosted/hiby/debug-hiby.c
 #ifndef BOOTLOADER
 target/hosted/hiby/r1/led-r1.c
@@ -203,6 +202,10 @@ target/hosted/hiby/hibylinux_codec.c
 
 #if (defined(HIBY_R1) || defined(HIBY_R3PROII) || defined(HIDIZS_AP80MAX)) && !defined(SIMULATOR)
 target/hosted/hiby/usb-dac-hiby.c
+#endif
+
+#ifdef HAVE_HIBY_LINUX_POWER_AXP2101
+target/hosted/hiby/powermgmt-axp2101.c
 #endif
 
 #ifdef HAVE_HOSTED_NETLINK_MONITOR
