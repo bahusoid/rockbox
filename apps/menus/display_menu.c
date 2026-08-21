@@ -582,6 +582,7 @@ static int line_padding_callback(int action,
 MENUITEM_SETTING(touch_mode, &global_settings.touch_mode, touch_mode_callback);
 MENUITEM_SETTING(touch_enable_flick_shortcuts,
                  &global_settings.touch_enable_flick_shortcuts, NULL);
+MENUITEM_SETTING(touchscreen_exemptions, &global_settings.touchscreen_exemptions, NULL);
 
 MENUITEM_FUNCTION(touchscreen_menu_calibrate, 0,
 	              ID2P(LANG_TOUCHSCREEN_CALIBRATE), calibrate, NULL, Icon_NOICON);
@@ -592,6 +593,7 @@ MENUITEM_SETTING(list_line_padding, &global_settings.list_line_padding, line_pad
 
 MAKE_MENU(touchscreen_menu, ID2P(LANG_TOUCHSCREEN_SETTINGS), NULL, Icon_NOICON,
           &touch_mode,
+          &touchscreen_exemptions,
           &touch_enable_flick_shortcuts,
           &list_line_padding,
           &touchscreen_menu_calibrate,
