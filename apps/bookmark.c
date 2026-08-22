@@ -72,6 +72,7 @@ struct bookmark_list
     bool show_dont_resume;
     bool reload;
     bool show_playlist_name;
+    char* filter_name;
     char* items[];
 };
 
@@ -764,19 +765,29 @@ static int buffer_bookmarks(struct bookmark_list* bookmarks, int first_line)
     bookmarks->start = first_line;
     bookmarks->count = 0;
     bookmarks->reload = false;
-
-    while(read_line(file, global_temp_buffer, sizeof(global_temp_buffer)) > 0)
+    
+    int line_len = 0;
+    while((line_len = read_line(file, global_temp_buffer, sizeof(global_temp_buffer))) > 0)
     {
         read_count++;
 
         if (read_count >= first_line)
         {
-            dest -= strlen(global_temp_buffer) + 1;
+            //size_t size = strlen(global_read_buffer);
+            dest -= line_len;
 
             if (dest < ((char*) bookmarks) + sizeof(*bookmarks)
                 + (sizeof(char*) * (bookmarks->count + 1)))
             {
                 break;
+            }
+
+            //TODO: Filter properly, so only filepath is checked. 
+            if (bookmarks->filter_name && !strstr(global_read_buffer, bookmarks->filter_name))
+            {
+                dest += line_len;
+                bookmarks->total_count--;
+                continue;
             }
 
             strcpy(dest, global_temp_buffer);
@@ -974,11 +985,10 @@ static int bookmark_list_voice_cb(int list_index, void* data)
 /* bookmark.                                                               */
 /* Returns true on successful bookmark deletion.                           */
 /* ------------------------------------------------------------------------*/
-static bool delete_bookmark(const char* bookmark_file_name, int bookmark_id)
+static bool delete_bookmark(const char* bookmark_file_name, int bookmark_id, const char* filter_name)
 {
     int temp_bookmark_file = 0;
     int bookmark_file = 0;
-    int bookmark_count = 0;
 
     /* Opening up a temp bookmark file */
     temp_bookmark_file = open_temp_bookmark(global_temp_buffer,
@@ -993,16 +1003,18 @@ static bool delete_bookmark(const char* bookmark_file_name, int bookmark_id)
     bookmark_file = open(bookmark_file_name, O_RDONLY);
     if (bookmark_file >= 0)
     {
+        int bookmark_count = 0;
         while (read_line(bookmark_file, global_temp_buffer,
-                         sizeof(global_temp_buffer)) > 0)
-        {
-            if (bookmark_id != bookmark_count)
+                         sizeof(global_temp_buffer)) > 0)        {
+            const bool skip = (!filter_name || strstr(global_read_buffer, filter_name)) 
+            && bookmark_count++ == bookmark_id;
+
+            if (!skip)
             {
                 write(temp_bookmark_file, global_temp_buffer,
                       strlen(global_temp_buffer));
                 write(temp_bookmark_file, "\n", 1);
             }
-            bookmark_count++;
         }
         close(bookmark_file);
     }
@@ -1014,10 +1026,7 @@ static bool delete_bookmark(const char* bookmark_file_name, int bookmark_id)
                        O_PATH,
                        bookmark_file_name));
 
-    remove(bookmark_file_name);
-    rename(global_temp_buffer, bookmark_file_name);
-
-    return true;
+    return rename_temp_file(global_temp_buffer, bookmark_file_name);
 }
 
 /* ----------------------------------------------------------------------- */
@@ -1063,6 +1072,7 @@ static int select_bookmark(const char* bookmark_file_name,
     bookmarks->filename = bookmark_file_name;
     bookmarks->start = 0;
     bookmarks->total_count = 0;
+    bookmarks->filter_name = NULL;
     bookmarks->show_playlist_name
         = (strcmp(bookmark_file_name, get_mrb_path()) == 0);
 
@@ -1079,12 +1089,15 @@ static int select_bookmark(const char* bookmark_file_name,
             refresh = false;
             count = bookmarks->total_count == 0 ? count : get_bookmark_count(bookmark_file_name);
             bookmarks->total_count = count;
+            buffer_bookmarks(bookmarks, bookmarks->start);
+            count = bookmarks->total_count;
 
             if (bookmarks->total_count < 1)
             {
                 /* No more bookmarks, delete file and exit */
                 splash(HZ, ID2P(LANG_BOOKMARK_LOAD_EMPTY));
-                remove(bookmark_file_name);
+                if (!bookmarks->filter_name)
+                    remove(bookmark_file_name);
                 break;
             }
 
@@ -1103,7 +1116,6 @@ static int select_bookmark(const char* bookmark_file_name,
                 gui_synclist_select_item(&list, item * 2);
             }
 
-            buffer_bookmarks(bookmarks, bookmarks->start);
             gui_synclist_set_title(&list, str(LANG_BOOKMARK_SELECT_BOOKMARK),
                                    Icon_Bookmark);
             gui_synclist_draw(&list);
@@ -1122,9 +1134,13 @@ static int select_bookmark(const char* bookmark_file_name,
             gui_synclist_scroll_stop(&list);
             MENUITEM_STRINGLIST(menu_items, ID2P(LANG_BOOKMARK_CONTEXT_MENU), NULL,
                                 ID2P(LANG_BOOKMARK_CONTEXT_RESUME),
-                                ID2P(LANG_DELETE));
+                                ID2P(LANG_DELETE),
+                                ID2P(LANG_BOOKMARK_CONTEXT_FILTER_CURRENT_TRACK),
+                                );
             static const int menu_actions[] = {ACTION_STD_OK,
-                                               ACTION_BMS_DELETE};
+                                               ACTION_BMS_DELETE,
+                                               ACTION_BMS_FILTER_CURRENT_TRACK,
+            };
             int selection = do_menu(&menu_items, NULL, NULL, false);
             refresh = true;
 
@@ -1154,6 +1170,20 @@ static int select_bookmark(const char* bookmark_file_name,
             }
             refresh = true;
             break;
+
+        case ACTION_BMS_FILTER_CURRENT_TRACK:
+            {
+                struct mp3entry* current_track = audio_current_track();
+                if (current_track && current_track->path[0])
+                {
+                    char *path = strrchr(current_track->path, '/');
+                    bookmarks->filter_name = path ? path + 1 : current_track->path;
+                    bookmarks->reload = true;
+                }
+            }
+        refresh = true;
+            break;
+
         default:
             if (default_event_handler(action) == SYS_USB_CONNECTED)
             {
