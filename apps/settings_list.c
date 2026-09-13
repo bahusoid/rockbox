@@ -644,6 +644,17 @@ static const char* formatter_unit_0_is_off(char *buffer, size_t buffer_size,
     return buffer;
 }
 
+static const char* formatter_mm_0_is_off(char *buffer, size_t buffer_size,
+                                    int val, const char *unit)
+{
+    (void)unit;
+    if (val == 0)
+        return str(LANG_OFF);
+    else
+        snprintf(buffer, buffer_size, "%d mm", val);
+    return buffer;
+}
+
 static const char* formatter_unit_minusone_is_off(char *buffer, size_t buffer_size,
                                     int val, const char *unit)
 {
@@ -2526,6 +2537,13 @@ const struct settings_list settings[] = {
                    "off,wps,lists,wps and lists", NULL, 4,
                    ID2P(LANG_OFF), ID2P(LANG_WPS_ACRONYM), ID2P(LANG_LISTS), 
                    ID2P(LANG_WPS_AND_LISTS)),
+    TABLE_SETTING(F_ALLOW_ARBITRARY_VALS | F_CB_ON_SELECT_ONLY | F_TEMPVAR, touchscreen_scrollbar_width_mm,
+                  LANG_TOUCHSCREEN_SCROLLBAR_PADDING,
+                  5, "scrollbar touch width mm",
+                  off,
+                  UNIT_INT, formatter_mm_0_is_off, NULL, set_touch_scrollbar_width, 11,
+                  0,1,2,3,4,5,6,7,8,9,10),
+
     CUSTOM_SETTING(0, ts_calibration_data, -1,
                     &default_calibration_parameters, "touchscreen calibration",
                     tsc_load_from_cfg, tsc_write_to_cfg,

@@ -829,6 +829,7 @@ struct user_settings
     int touch_mode;
     int touchscreen_exemptions;
     bool touch_enable_flick_shortcuts;
+    int touchscreen_scrollbar_width_mm;
     struct touchscreen_parameter ts_calibration_data;
     struct list_kinetic_scroll_settings kinetic_scroll_accel;
     struct list_kinetic_scroll_settings kinetic_scroll_brake;

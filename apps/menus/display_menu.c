@@ -583,6 +583,7 @@ MENUITEM_SETTING(touch_mode, &global_settings.touch_mode, touch_mode_callback);
 MENUITEM_SETTING(touch_enable_flick_shortcuts,
                  &global_settings.touch_enable_flick_shortcuts, NULL);
 MENUITEM_SETTING(touchscreen_exemptions, &global_settings.touchscreen_exemptions, NULL);
+MENUITEM_SETTING(touchscreen_scrollbar_width, &global_settings.touchscreen_scrollbar_width_mm, NULL);
 
 MENUITEM_FUNCTION(touchscreen_menu_calibrate, 0,
 	              ID2P(LANG_TOUCHSCREEN_CALIBRATE), calibrate, NULL, Icon_NOICON);
@@ -596,6 +597,7 @@ MAKE_MENU(touchscreen_menu, ID2P(LANG_TOUCHSCREEN_SETTINGS), NULL, Icon_NOICON,
           &touchscreen_exemptions,
           &touch_enable_flick_shortcuts,
           &list_line_padding,
+          &touchscreen_scrollbar_width,
           &touchscreen_menu_calibrate,
           &touchscreen_menu_reset_calibration);
 #endif
