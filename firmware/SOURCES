@@ -9,7 +9,9 @@ buflib_mempool.c
 #elif CONFIG_BUFLIB_BACKEND == BUFLIB_BACKEND_MALLOC
 buflib_malloc.c
 #endif
+#if !(defined(BOOTLOADER) && defined(HIBY_LINUX))
 core_alloc.c
+#endif
 general.c
 powermgmt.c
 #if (CONFIG_PLATFORM & PLATFORM_HOSTED)
