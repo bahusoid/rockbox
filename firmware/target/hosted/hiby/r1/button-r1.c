@@ -70,7 +70,7 @@ static int remote_button_map(int keycode)
 {
     switch(keycode)
     {
-    //Map bluetooth buttons:
+    //Map remote (bt, usb...)  buttons:
     case KEY_UP:
         return BUTTON_UP;
     case KEY_DOWN:
@@ -80,7 +80,9 @@ static int remote_button_map(int keycode)
     case KEY_RIGHT:
         return BUTTON_RIGHT;
     case KEY_SPACE:
+    case KEY_MEDIA:
     case KEY_PLAY:
+    case KEY_PLAYPAUSE:
     case KEY_PLAYCD:
     case KEY_PAUSECD:
         return BUTTON_PLAY;
@@ -90,9 +92,9 @@ static int remote_button_map(int keycode)
     case KEY_FASTFORWARD:
     case KEY_NEXTSONG:
         return BUTTON_NEXT;
-    case BUTTON_VOL_UP:
+    case KEY_VOLUMEUP:
         return BUTTON_VOL_UP;
-    case BUTTON_VOL_DOWN:
+    case KEY_VOLUMEDOWN:
         return BUTTON_VOL_DOWN;
     default:
         return 0;
