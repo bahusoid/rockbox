@@ -186,8 +186,7 @@ killall -9 hiby_player    &>/dev/null
 killall    $bootloader_file    &>/dev/null
 killall -9 $bootloader_file    &>/dev/null
 
-/usr/bin/$bootloader_file
-sleep 1s
+exec /usr/bin/$bootloader_file
 EOF
     chmod 0755 "$startup_script_target"
 fi
