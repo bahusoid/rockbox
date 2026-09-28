@@ -41,78 +41,95 @@ usage() {
     echo '' >&2
     echo 'Advanced usage:' >&2
     echo '  ./r1_patcher.sh r1.upt bootloader.r1 [path_to_startup_script]' >&2
+    echo '  ./r1_patcher.sh [--patch=path_to_script.sh] r1.upt bootloader.r1 [path_to_startup_script]' >&2
     echo '  ./r1_patcher.sh --unpack r1.upt [working_dir]' >&2
-    echo '  ./r1_patcher.sh --inject-app bootloader.r1 [working_dir] [path_to_startup_script]' >&2
+    echo '  ./r1_patcher.sh --inject-app bootloader.r1 [working_dir] [path_to_startup_script] [--patch=path_to_script.sh]' >&2
     echo '  ./r1_patcher.sh --pack [working_dir] [output.upt]' >&2
     exit 1
 }
 
-mode=""
-if [[ $# -ge 1 && "$1" == --* ]]; then
-    mode="$1"
-    shift
-fi
+# 1. Initialize all variables with defaults
+patch_script=""
+mode="default"
+updatefile=""
+bootloader=""
+startup_script=""
+updatefile_rb=""
+workingdir="./working_dir"
 
-case "$mode" in
-    "")
-        if [[ $# -lt 2 || $# -gt 3 ]]; then
+do_unpack=0
+do_inject=0
+do_pack=0
+do_cleanup=0
+
+# 2. Single-pass argument parsing
+POSITIONAL_ARGS=()
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --patch)
+            [[ $# -lt 2 ]] && usage
+            patch_script="$2"
+            shift 2
+            ;;
+        --patch=*)
+            patch_script="${1#*=}"
+            shift 1
+            ;;
+        --unpack|--inject-app|--pack)
+            mode="$1"
+            shift 1
+            ;;
+        -*)
+            echo "Error: Unknown option $1" >&2
             usage
-        fi
+            ;;
+        *)
+            POSITIONAL_ARGS+=("$1")
+            shift 1
+            ;;
+    esac
+done
+set -- "${POSITIONAL_ARGS[@]}"
+
+# 3. Process positional arguments based on the selected mode
+case "$mode" in
+    default)
+        [[ $# -lt 2 || $# -gt 3 ]] && usage
         updatefile="$1"
         bootloader="$2"
         startup_script="${3-}"
-        workingdir="$(realpath -m ./working_dir)"
         updatefile_rb="${updatefile%.*}_rb.upt"
-        do_unpack=1
-        do_inject=1
-        do_pack=1
-        do_cleanup=1
+        do_unpack=1; do_inject=1; do_pack=1; do_cleanup=1
         ;;
     --unpack)
-        if [[ $# -lt 1 || $# -gt 2 ]]; then
-            usage
-        fi
+        [[ $# -lt 1 || $# -gt 2 ]] && usage
         updatefile="$1"
         workingdir="${2:-./working_dir}"
-        workingdir="$(realpath -m "$workingdir")"
         do_unpack=1
-        do_inject=0
-        do_pack=0
-        do_cleanup=0
         ;;
     --inject-app)
-        if [[ $# -lt 1 || $# -gt 3 ]]; then
-            usage
-        fi
+        [[ $# -lt 1 || $# -gt 3 ]] && usage
         bootloader="$1"
         workingdir="${2:-./working_dir}"
         startup_script="${3-}"
-        workingdir="$(realpath -m "$workingdir")"
-        do_unpack=0
         do_inject=1
-        do_pack=0
-        do_cleanup=0
         ;;
     --pack)
-        if [[ $# -lt 1 || $# -gt 2 ]]; then
-            usage
-        fi
+        [[ $# -gt 2 ]] && usage
         workingdir="${1:-./working_dir}"
-        workingdir="$(realpath -m "$workingdir")"
-        if [[ $# -ge 2 ]]; then
-            updatefile_rb="$2"
-        else
-            updatefile_rb="$(basename "$workingdir")_rb.upt"
-        fi
-        do_unpack=0
-        do_inject=0
+        updatefile_rb="${2:-$(basename "$workingdir")_rb.upt}"
         do_pack=1
-        do_cleanup=0
-        ;;
-    *)
-        usage
         ;;
 esac
+
+# 4. Common post-processing
+workingdir="$(realpath -m "$workingdir")"
+if [[ -n "$patch_script" ]]; then
+    patch_script="$(realpath "$patch_script")"
+    if [[ ! -x "$patch_script" ]]; then
+        chmod +x "$patch_script"
+    fi
+fi
 
 currentdir="$(pwd)"
 
@@ -230,6 +247,11 @@ EOF
 
     if ! grep -q "sd\[a-z\]" "$MDEV_CONF"; then
         echo "sd[a-z][0-9]      0:0 660 */usr/bin/rb_hotplug.sh" >> "$MDEV_CONF"
+    fi
+
+    if [[ -n "$patch_script" ]]; then
+        echo "Running patch script: $patch_script"
+        "$patch_script" "$workingdir_in/rootfs/extracted"
     fi
 fi
 
