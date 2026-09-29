@@ -65,7 +65,7 @@
 #define HAVE_SW_TONE_CONTROLS
 
 /* HW codec is flexible */
-#define HW_SAMPR_CAPS SAMPR_CAP_ALL_192
+#define HW_SAMPR_CAPS SAMPR_CAP_ALL_384
 
 /* Battery */
 #define BATTERY_TYPES_COUNT  1
