@@ -50,7 +50,7 @@
    * Compute to angular velocity (degrees per second)
 
  */
-#define NR_POLL_DESC    5
+#define NR_POLL_DESC    15
 
 static int num_devices = 0;
 static struct pollfd poll_fds[NR_POLL_DESC];

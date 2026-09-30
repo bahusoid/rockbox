@@ -736,7 +736,6 @@ static bool bt_route_to_bluetooth(const char *mac, const char* codec)
     {
         hiby_pcm_set_bt_mac(mac);
         bt_kick_audio_if_playing();
-        button_add_input_device(BT_REMOTE_INPUT_IDX);
         return true;
     }
 
@@ -1085,7 +1084,6 @@ static void bt_connect_device(const struct bt_device *device)
 static void bt_disconnect(void)
 {
     is_busy = true;
-    button_remove_input_device(BT_REMOTE_INPUT_IDX);
 
     //bt_set_selected(NULL);
     bt_active_codec[0] = 0;
