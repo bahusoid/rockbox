@@ -101,6 +101,9 @@ static int button_read(int *data);
 void init_netlink_monitor(void);
 void drain_netlink_events(void);
 long get_last_devices_event(void);
+
+void init_inotify_monitor(void);
+void drain_inotify_events(void);
 #endif
 
 
@@ -151,6 +154,7 @@ static void check_audio_peripheral_state(void)
 {
 #ifdef HAVE_HOSTED_NETLINK_MONITOR
      drain_netlink_events();
+     //drain_inotify_events();
 #endif
 
 #if defined(HAVE_HEADPHONE_DETECTION)
@@ -499,6 +503,7 @@ void button_init(void)
 #endif
 #ifdef HAVE_HOSTED_NETLINK_MONITOR
     init_netlink_monitor();
+    //init_inotify_monitor();
 #endif
 
     /* Start polling last */

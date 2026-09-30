@@ -212,6 +212,7 @@ target/hosted/hiby/powermgmt-axp2101.c
 
 #ifdef HAVE_HOSTED_NETLINK_MONITOR
 target/hosted/netlink-monitor.c
+target/hosted/inotify-monitor.c
 #endif
 
 #if defined(AGPTEK_ROCKER) && !defined(SIMULATOR)
