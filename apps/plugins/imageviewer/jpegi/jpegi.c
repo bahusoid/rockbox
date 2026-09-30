@@ -110,14 +110,19 @@ static int get_height(int ds)
     return (bmp.height * dsd_map[ds] / ds_map[ds]);
 }
 
+static int img_mem_by_size(int width, int height)
+{
+    return width * height
+#ifndef USEGSLIB 
+        * sizeof (fb_data);
+#endif
+}
+
 static int img_mem(int ds)
 {
-
-    return get_width(ds) * get_height(ds)
-#ifndef USEGSLIB 
-            * sizeof (fb_data)
-#endif
-    ;
+    int width = get_width(ds);
+    int height = get_height(ds);
+    return img_mem_by_size(width, height);
 }
 
 static int load_image(char *filename, struct image_info *info,
@@ -240,6 +245,9 @@ static int load_image(char *filename, struct image_info *info,
             bmp.height = LCD_HEIGHT*scale/dscale;
 
             size = read_image_fd(fd, flags, &bmp, *buf_size, format | FORMAT_RETURN_SIZE, cformat);
+            //unscaled image can be shown without additional mem overhead
+            if (scale != 1 || dscale != 1)
+                size += img_mem_by_size(bmp.width, bmp.height); 
             rb->lseek(fd, offset, SEEK_SET);
 
             if (dscale == 1)
