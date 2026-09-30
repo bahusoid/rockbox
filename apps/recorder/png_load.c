@@ -40,26 +40,11 @@
  *
  ****************************************************************************/
 
-#include "config.h"
-
-#include <stdint.h>
-#include <string.h>
-#include "file.h"
-#include "system.h"
-#include "lcd.h"
-#include "bmp.h"
-#include "resize.h"
-#include "inflate.h"
-#include "png_load.h"
 #include "metadata_common.h"
+#include "plugin.h"
+#include "png_load.h"
+#include "inflate.h"
 #include "albumart_load_common.h"
-#include "alloca.h"
-//#include "jpeg_load.h"
-#ifndef JPEG_FROM_MEM
-#include "albumart_load_common.h"
-#endif
-
-#include "../../firmware/export/lcd.h"
 
 #define PNG_MAX_DIM 4096
 
