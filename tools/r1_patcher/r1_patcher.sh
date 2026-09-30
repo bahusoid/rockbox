@@ -40,10 +40,10 @@ usage() {
     echo '  ./r1_patcher.sh r1.upt bootloader.r1' >&2
     echo '' >&2
     echo 'Advanced usage:' >&2
-    echo '  ./r1_patcher.sh r1.upt bootloader.r1 [path_to_startup_script]' >&2
-    echo '  ./r1_patcher.sh [--patch=path_to_script.sh] r1.upt bootloader.r1 [path_to_startup_script]' >&2
+    echo '  ./r1_patcher.sh r1.upt bootloader.r1 [--startup-script=path_to_startup_script]' >&2
+    echo '  ./r1_patcher.sh [--patch=path_to_script.sh] r1.upt bootloader.r1 [--startup-script=path_to_startup_script]' >&2
     echo '  ./r1_patcher.sh --unpack r1.upt [working_dir]' >&2
-    echo '  ./r1_patcher.sh --inject-app bootloader.r1 [working_dir] [path_to_startup_script] [--patch=path_to_script.sh]' >&2
+    echo '  ./r1_patcher.sh --inject-app bootloader.r1 [working_dir] [--startup-script=path_to_startup_script] [--patch=path_to_script.sh]' >&2
     echo '  ./r1_patcher.sh --pack [working_dir] [output.upt]' >&2
     exit 1
 }
@@ -75,6 +75,10 @@ while [[ $# -gt 0 ]]; do
             patch_script="${1#*=}"
             shift 1
             ;;
+        --startup-script=*)
+            startup_script="${1#*=}"
+            shift 1
+            ;;
         --unpack|--inject-app|--pack)
             mode="$1"
             shift 1
@@ -94,10 +98,9 @@ set -- "${POSITIONAL_ARGS[@]}"
 # 3. Process positional arguments based on the selected mode
 case "$mode" in
     default)
-        [[ $# -lt 2 || $# -gt 3 ]] && usage
+        [[ $# -ne 2 ]] && usage
         updatefile="$1"
         bootloader="$2"
-        startup_script="${3-}"
         updatefile_rb="${updatefile%.*}_rb.upt"
         do_unpack=1; do_inject=1; do_pack=1; do_cleanup=1
         ;;
@@ -108,10 +111,9 @@ case "$mode" in
         do_unpack=1
         ;;
     --inject-app)
-        [[ $# -lt 1 || $# -gt 3 ]] && usage
+        [[ $# -lt 1 || $# -gt 2 ]] && usage
         bootloader="$1"
         workingdir="${2:-./working_dir}"
-        startup_script="${3-}"
         do_inject=1
         ;;
     --pack)
