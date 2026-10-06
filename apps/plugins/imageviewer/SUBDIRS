@@ -7,4 +7,6 @@ jpegp
 #endif
 gif
 jpegi
+#ifdef HAVE_PNG
 pngi
+#endif
