@@ -2088,7 +2088,7 @@ static bool get_albumart_for_index_from_db(const int slide_index, char *buf,
 #ifdef HAVE_ALBUMART
         if (id3.has_embedded_albumart && id3.albumart.type == AA_TYPE_JPG)
         {
-            strncpy(buf, id3.path, buflen);
+            rb->strncpy(buf, id3.path, buflen);
             *file_offset = id3.albumart.pos;
             *flags = id3.albumart.type;
             ret = true;
