@@ -418,7 +418,7 @@ static bool read_chunk_stts(qtmovie_t *qtmovie, size_t chunk_len)
 static bool read_chunk_stsz(qtmovie_t *qtmovie, size_t chunk_len)
 {
     size_t size_remaining = chunk_len - 8;
-    uint32_t numsizes, i;
+    uint32_t numsizes;
 
     /* version */
     stream_read_uint8(qtmovie->stream);
@@ -442,34 +442,9 @@ static bool read_chunk_stsz(qtmovie_t *qtmovie, size_t chunk_len)
     numsizes = stream_read_uint32(qtmovie->stream);
     size_remaining -= 4;
 
-    /* Because this table can be really large and is only used to improve seek
-     * accuracy, it's optional. In that case the seek code will fall back to a
-     * less accurate seek method. */
+    /* The sizes are not kept: build_seek_index() reads them from here. */
     qtmovie->res->num_sample_byte_sizes = numsizes;
-    if (numsizes * sizeof(uint32_t) < CODEC_SIZE * 1 / 2)
-        qtmovie->res->sample_byte_sizes = malloc(numsizes * sizeof(uint32_t));
-    else
-        qtmovie->res->sample_byte_sizes = NULL;
-
-    if (qtmovie->res->sample_byte_sizes)
-    {
-        for (i = 0; i < numsizes; ++i)
-        {
-            qtmovie->res->sample_byte_sizes[i] =
-                stream_read_uint32(qtmovie->stream);
-            size_remaining -= 4;
-        }
-
-        if (size_remaining)
-        {
-            DEBUGF("extra bytes after stsz\n");
-        }
-    }
-    else
-    {
-        qtmovie->res->sample_byte_sizes_offset = stream_tell(qtmovie->stream);
-        DEBUGF("stsz too large: %u, save sample_byte_sizes_offset\n", numsizes);
-    }
+    qtmovie->res->sample_byte_sizes_offset = stream_tell(qtmovie->stream);
 
     if (size_remaining)
     {
@@ -501,132 +476,419 @@ static bool read_chunk_stsc(qtmovie_t *qtmovie, size_t chunk_len)
     return true;
 }
 
-static void stream_read_sample_to_chunk(stream_t *stream, uint32_t *first_chunk, uint32_t *num_samples)
-{
-    (*first_chunk) = stream_read_uint32(stream);
-    (*num_samples) = stream_read_uint32(stream);
-    stream_skip(stream, 4);
-}
-
 static bool read_chunk_stco(qtmovie_t *qtmovie, size_t chunk_len)
 {
-    uint32_t i, k, old_i;
-    uint32_t numentries;
-    uint32_t frame;
-    uint32_t old_first = 0, new_first;
-    uint32_t old_frame = 0, new_frame;
     size_t size_remaining = chunk_len - 8;
 
     /* version + flags */
     stream_read_uint32(qtmovie->stream);
     size_remaining -= 4;
 
-    numentries = stream_read_uint32(qtmovie->stream);
+    qtmovie->res->num_chunks = stream_read_uint32(qtmovie->stream);
     size_remaining -= 4;
 
-    uint8_t accuracy_divider = 1;
-    uint32_t fit_numentries = numentries;
-    while (true)
-    {
-        qtmovie->res->lookup_table = malloc(fit_numentries * sizeof(*qtmovie->res->lookup_table));
+    /* The offsets are not kept either: see build_seek_index(). */
+    qtmovie->res->chunk_offset_offset = stream_tell(qtmovie->stream);
 
-        if (qtmovie->res->lookup_table || (++accuracy_divider == 0))
-        {
-            break;
-        }
-        else
-        {
-            // we failed to alloc memory for lookup table, so reduce seek accuracy and try again
-            /* Entries 0, divider, 2*divider, ... require a ceiling divide.
-             * The old floor allocation overran by one entry whenever the
-             * chunk count was not evenly divisible. */
-            fit_numentries =
-                (numentries + accuracy_divider - 1) / accuracy_divider;
-        }
-    }
-    DEBUGF("lookup_table numentries %d, fit_numentries %ld\n", numentries, fit_numentries);
-    qtmovie->res->num_lookup_table = fit_numentries;
-
-    if (!qtmovie->res->lookup_table)
-    {
-        DEBUGF("stco too large to allocate lookup_table[]\n");
-        return false;
-    }
-
-    // Reading sample_byte_sizes data on seek can lead to additional re-buffering.
-    // So skip it if we have good enough seek accuracy via lookup_table (3000 ms)
-    if (qtmovie->res->sample_byte_sizes_offset && ci->id3->length / fit_numentries <= 3000)
-    {
-        qtmovie->res->sample_byte_sizes_offset = 0;
-        DEBUGF("lookup_table seek accuracy %ld ms, ignoring sample_byte_sizes_offset \n", ci->id3->length / fit_numentries);
-    }
-
-    /* Build up lookup table. The lookup table contains the sample index and
-     * byte position in the file for each chunk. This table is used to seek
-     * and resume (see m4a_seek() and m4a_seek_raw() in libm4a/m4a.c) and
-     * to skip empty chunks (see m4a_check_sample_offset() in codecs/aac.c and
-     * libm4a/m4a.c).
-     * The seek/resume precision is lower than using sample_byte_size[] and
-     * depends on numentries. Typically the resolution is ~1/10 of all frames
-     * which equals about 1/4-1/2 seconds. The loss of seek precision is
-     * accepted to be able to avoid allocation of the large sample_byte_size[]
-     * table. This reduces the memory consumption by a factor of 2 or even
-     * more. */
-    uint32_t idx = 0;
-    for (i = 0; i < numentries; i+= accuracy_divider)
-    {
-        qtmovie->res->lookup_table[idx++].offset = stream_read_uint32(qtmovie->stream);
-        int skip = i + accuracy_divider < numentries ? accuracy_divider : numentries-i;
-        stream_skip(qtmovie->stream, 4*(skip - 1));
-    }
-    size_remaining -= 4*numentries;
-
-    idx = 0;
-    i = 1;
-    old_i = 0;
-    frame = 0;
-
-    int32_t current_offset = stream_tell(qtmovie->stream);
-    stream_seek(qtmovie->stream, qtmovie->res->sample_to_chunk_offset);
-    stream_read_sample_to_chunk(qtmovie->stream, &new_first, &new_frame);
-    for (k = 1; k <= numentries; ++k)
-    {
-        for (; i <= qtmovie->res->num_sample_to_chunks; ++i)
-        {
-            if (i > old_i)
-            {
-                /* Only access sample_to_chunk[] if new data is required. */
-                old_first = new_first;
-                old_frame = new_frame;
-                if (i < qtmovie->res->num_sample_to_chunks)
-                    stream_read_sample_to_chunk(qtmovie->stream, &new_first, &new_frame);
-                old_i = i;
-            }
-
-            if (new_first > k)
-                break;
-
-            frame += (new_first - old_first) * old_frame;
-        }
-
-        if ((k-1) % accuracy_divider == 0)
-        {
-            qtmovie->res->lookup_table[idx++].sample = frame + (k - old_first) * old_frame;
-        }
-    }
-    /* zero-terminate sample if it wasn't calculated */
-    if (idx < fit_numentries)
-    {
-        qtmovie->res->lookup_table[idx].sample = 0;
-    }
-
-    stream_seek(qtmovie->stream, current_offset);
     if (size_remaining)
     {
-        DEBUGF("ehm, size remianing?\n");
         stream_skip(qtmovie->stream, size_remaining);
     }
 
+    return true;
+}
+
+/* The seek index.
+ *
+ * The file says where each chunk starts (stco), how many frames each chunk
+ * has (stsc) and how long each frame is (stsz).  Seeking to a frame needs
+ * its offset, which is its chunk's plus the sizes of the frames before it
+ * in the chunk.  Keeping the sizes takes four bytes a frame, and what the
+ * chunk table is worth depends on who wrote the file: chunks are a third of
+ * a second in some files and minutes in others.
+ *
+ * So neither is kept.  They are read through once when the file is opened,
+ * to make two things:
+ *  - lookup_table[], the first frame of each chunk that does not start
+ *    where the chunk before it ended, which playback needs to step over
+ *    the gap (see m4a_check_sample_offset()).  Usually that is the first
+ *    chunk alone, but a file with another track among the audio has one
+ *    for nearly every chunk.
+ *  - seek_offsets[], the file offset of every seek_step'th frame.  The step
+ *    is the smallest that the memory there is allows: one, so that a seek
+ *    is exact, for a file short enough, and more for a longer one.  With
+ *    48 KB to spare that is every frame up to 4 1/2 minutes of AAC, a third
+ *    of a second for an hour and a second for 3 1/3 hours.
+ *
+ * Both are in one piece of memory, the offsets from its start and the gaps
+ * from its end, since how many gaps there are is not known until the end.
+ * Playback cannot do without the gaps, so when the two meet it is the
+ * offsets that give way: every other one is dropped and the step doubles.
+ * That stops when the gaps have half of the memory.  The gaps after that
+ * are lost, and the file will not play properly past them.
+ *
+ * The three tables can be megabytes apart, and going from one to another
+ * can cost a refill of the playback buffer.  So the two that have an entry
+ * a chunk are read many entries at a time, into heap that is not yet in
+ * use, and the sizes are read straight through between those. */
+
+/* What to leave of the codec's heap for the decoder. */
+#define SEEK_INDEX_RESERVE 8192
+/* The first step is chosen to leave room for this many gaps. */
+#define SEEK_GAPS_FIRST 64
+
+#define BE32(p) (((uint32_t)(p)[0] << 24) | ((uint32_t)(p)[1] << 16) | \
+                 ((uint32_t)(p)[2] << 8) | (uint32_t)(p)[3])
+
+/* Up to want bytes of the file at pos, where they lie in the buffer.  They
+ * are only good until the next call. */
+static const unsigned char *index_peek(stream_t *stream, uint32_t pos,
+                                       size_t want, size_t *got)
+{
+    if (!stream->ci->seek_buffer(pos))
+    {
+        *got = 0;
+        return NULL;
+    }
+    return stream->ci->request_buffer(got, want);
+}
+
+/* Copy bytes of the file at pos to dst.  Returns how many there were. */
+static size_t index_load(stream_t *stream, uint32_t pos, unsigned char *dst,
+                         size_t bytes)
+{
+    size_t done = 0;
+
+    while (done < bytes)
+    {
+        size_t got;
+        size_t want = bytes - done > 16384 ? 16384 : bytes - done;
+        const unsigned char *p = index_peek(stream, pos + done, want, &got);
+        if (!p || !got)
+            break;
+        if (got > want)
+            got = want;
+        memcpy(dst + done, p, got);
+        done += got;
+    }
+    return done;
+}
+
+/* Go through the sizes of n frames, big-endian at w: add them to *offset
+ * and put the offset of every step'th frame in seek[], the next of them
+ * being *to_next frames on.  The caller has seen that there is room.
+ * Returns how many offsets that was.  This is where the time goes for a
+ * long file, so it is kept small. */
+static inline uint32_t index_run(const uint32_t *w, uint32_t n,
+                                 uint32_t *offset, uint32_t *seek,
+                                 uint32_t *to_next, uint32_t step)
+{
+    uint32_t *s = seek;
+    uint32_t off = *offset;
+    uint32_t t = *to_next;
+
+    if (step == 1 && t == 0)
+    {
+        for (; n; n--)
+        {
+            *s++ = off;
+            off += betoh32(*w++);
+        }
+    }
+    else
+    {
+        while (n)
+        {
+            uint32_t m;
+            if (t == 0)
+            {
+                *s++ = off;
+                t = step;
+            }
+            m = t < n ? t : n;
+            n -= m;
+            t -= m;
+            do
+                off += betoh32(*w++);
+            while (--m);
+        }
+    }
+    *offset = off;
+    *to_next = t;
+    return s - seek;
+}
+
+/* How many stsc entries, of 12 bytes, to keep in scratch memory that also
+ * has to hold stco entries, of 4. */
+static uint32_t index_share(size_t scratch_size, uint32_t nstsc,
+                            uint32_t nchunks)
+{
+    uint64_t sc_bytes = 12 * (uint64_t)nstsc;
+    uint32_t n = scratch_size * sc_bytes / (sc_bytes + 4 * (uint64_t)nchunks)
+                 / 12;
+    if (n < 2)
+        n = 2;                      /* an entry and the one after it */
+    if (n > (scratch_size - 16) / 12)
+        n = (scratch_size - 16) / 12;
+    return n;
+}
+
+/* Go through the tables once, filling size bytes at block with
+ * seek_offsets[] from the start and lookup_table[] from the end.  scratch
+ * is for parts of the chunk tables.  Returns false if the file could not
+ * be read. */
+static bool seek_index_pass(qtmovie_t *qtmovie, void *block, size_t size,
+                            unsigned char *scratch, size_t scratch_size)
+{
+    demux_res_t *res = qtmovie->res;
+    stream_t *stream = qtmovie->stream;
+    const uint32_t nframes = res->num_sample_byte_sizes;
+    const uint32_t nchunks = res->num_chunks;
+    const uint32_t nstsc = res->num_sample_to_chunks;
+    const unsigned char *p;
+    /* the scratch is shared out by how big the two tables are */
+    unsigned char *const sc = scratch;
+    const uint32_t sc_room = index_share(scratch_size, nstsc, nchunks);
+    unsigned char *const co = scratch + sc_room * 12;
+    const uint32_t co_room = (scratch_size - sc_room * 12) / 4;
+    uint32_t sc_first = 0, sc_n = 0;
+    uint32_t noffsets = 0, ioffset = 0;
+    const unsigned char *sizes = NULL;
+    size_t sizes_left = 0;
+    uint32_t stsc_i = 0, per_chunk = 0, next_first = 1;
+    uint32_t chunk, frame = 0, to_next = 0, index = 0;
+    uint32_t step = res->seek_step;
+    uint32_t prev_end = 0xffffffff;
+    uint32_t *seek = block;
+    sample_offset_t *gaps_end = (sample_offset_t *)((char *)block + size);
+    sample_offset_t *gap = gaps_end, *g;
+
+    for (chunk = 1; chunk <= nchunks && frame < nframes; chunk++)
+    {
+        uint32_t offset, k;
+
+        /* how many frames this chunk has */
+        while (chunk >= next_first && stsc_i < nstsc)
+        {
+            /* this entry and, for where it ends, the one after it */
+            uint32_t last = stsc_i + 1 < nstsc ? stsc_i + 1 : stsc_i;
+            if (stsc_i < sc_first || last >= sc_first + sc_n)
+            {
+                uint32_t n = nstsc - stsc_i;
+                if (n > sc_room)
+                    n = sc_room;
+                sc_n = index_load(stream,
+                                  res->sample_to_chunk_offset + 12 * stsc_i,
+                                  sc, 12 * n) / 12;
+                sc_first = stsc_i;
+                if (last >= sc_first + sc_n)
+                    return false;
+                sizes_left = 0;
+            }
+            p = sc + 12 * (stsc_i - sc_first);
+            per_chunk = BE32(p + 4);
+            next_first = ++stsc_i < nstsc ? BE32(p + 12) : 0xffffffff;
+        }
+
+        /* where it starts */
+        if (ioffset == noffsets)
+        {
+            uint32_t n = nchunks - (chunk - 1);
+            if (n > co_room)
+                n = co_room;
+            noffsets = index_load(stream,
+                                  res->chunk_offset_offset + 4 * (chunk - 1),
+                                  co, 4 * n) / 4;
+            if (!noffsets)
+                return false;
+            ioffset = 0;
+            sizes_left = 0;
+        }
+        offset = BE32(co + 4 * ioffset);
+        ioffset++;
+
+        if (offset != prev_end)
+        {
+            /* a gap: make room for it if there is none, until the gaps
+             * have half of the memory */
+            while ((char *)(gap - 1) < (char *)&seek[index] && index > 1 &&
+                   (size_t)((char *)gaps_end - (char *)gap) < size / 2)
+            {
+                for (k = 0; 2 * k < index; k++)
+                    seek[k] = seek[2 * k];
+                index = k;
+                step *= 2;
+                to_next = (step - frame % step) % step;
+            }
+            if ((char *)(gap - 1) >= (char *)&seek[index])
+            {
+                gap--;
+                gap->sample = frame;
+                gap->offset = offset;
+            }
+            else
+            {
+                DEBUGF("no memory for the gap at frame %lu\n",
+                       (unsigned long)frame);
+            }
+        }
+
+        for (k = 0; k < per_chunk && frame < nframes; )
+        {
+            uint32_t aligned[64];
+            const uint32_t *w;
+            uint32_t n, room, wrote;
+
+            room = ((char *)gap - (char *)&seek[index]) / sizeof(*seek);
+            if (to_next == 0 && room == 0)
+            {
+                /* an offset is due and there is nowhere to put it: make
+                 * the index half as fine, or go without */
+                if (index > 1)
+                {
+                    uint32_t j;
+                    for (j = 0; 2 * j < index; j++)
+                        seek[j] = seek[2 * j];
+                    index = j;
+                    step *= 2;
+                    to_next = (step - frame % step) % step;
+                }
+                else
+                {
+                    to_next = step;
+                }
+                continue;
+            }
+
+            if (sizes_left < 4)
+            {
+                n = nframes - frame;
+                if (n > 1024)
+                    n = 1024;
+                sizes = index_peek(stream,
+                                   res->sample_byte_sizes_offset + 4 * frame,
+                                   4 * n, &sizes_left);
+                if (!sizes || sizes_left < 4)
+                    return false;
+            }
+
+            /* as many frames as are here and have room for their offsets */
+            n = per_chunk - k;
+            if (n > nframes - frame)
+                n = nframes - frame;
+            if (n > sizes_left / 4)
+                n = sizes_left / 4;
+            if (room == 0)
+            {
+                if (n > to_next)
+                    n = to_next;
+            }
+            else if (n / step >= room)
+            {
+                n = room * step;
+            }
+            if ((uintptr_t)sizes & 3)
+            {
+                if (n > sizeof(aligned) / sizeof(aligned[0]))
+                    n = sizeof(aligned) / sizeof(aligned[0]);
+                memcpy(aligned, sizes, 4 * n);
+                w = aligned;
+            }
+            else
+            {
+                w = (const uint32_t *)sizes;
+            }
+            wrote = index_run(w, n, &offset, &seek[index], &to_next, step);
+            index += wrote;
+            sizes += 4 * n;
+            sizes_left -= 4 * n;
+            frame += n;
+            k += n;
+        }
+        prev_end = offset;
+    }
+
+    /* the gaps were put in last to first */
+    res->num_lookup_table = gaps_end - gap;
+    res->lookup_table = gap;
+    for (g = gaps_end - 1; gap < g; gap++, g--)
+    {
+        sample_offset_t t = *gap;
+        *gap = *g;
+        *g = t;
+    }
+    res->seek_offsets = seek;
+    res->num_seek_offsets = index;
+    res->seek_step = step;
+    return true;
+}
+
+static bool build_seek_index(qtmovie_t *qtmovie)
+{
+    demux_res_t *res = qtmovie->res;
+    int32_t resume_at = stream_tell(qtmovie->stream);
+    const uint32_t nframes = res->num_sample_byte_sizes;
+    const uint32_t nchunks = res->num_chunks;
+    uint32_t entries, gaps;
+    size_t size, scratch_size, tables;
+    unsigned char *scratch;
+    void *block;
+
+    res->seek_offsets = NULL;
+    res->num_seek_offsets = 0;
+    res->seek_step = 1;
+    res->lookup_table = NULL;
+    res->num_lookup_table = 0;
+
+    if (!nframes || !nchunks || !res->num_sample_to_chunks)
+        return true;                    /* nothing to seek in */
+
+    /* What there is, or what every frame and every chunk would take. */
+    codec_malloc_spare(&size);
+    size = size > SEEK_INDEX_RESERVE + 1024 ? size - SEEK_INDEX_RESERVE
+                                            : 1024;
+    /* Chunk tables too big for what is left over as scratch memory get up
+     * to an eighth of the index's, to be read in fewer pieces. */
+    tables = nchunks < size / 4 && res->num_sample_to_chunks < size / 12
+             ? 4 * nchunks + 12 * res->num_sample_to_chunks : size;
+    if (tables > SEEK_INDEX_RESERVE)
+    {
+        tables -= SEEK_INDEX_RESERVE;
+        size -= tables < size / 8 ? tables : size / 8;
+    }
+    if (nframes < size / sizeof(uint32_t) &&
+        nchunks < size / sizeof(sample_offset_t) &&
+        nframes * sizeof(uint32_t) + nchunks * sizeof(sample_offset_t) < size)
+    {
+        size = nframes * sizeof(uint32_t) + nchunks * sizeof(sample_offset_t);
+    }
+    size &= ~(sizeof(sample_offset_t) - 1);
+    block = malloc(size);
+    scratch = codec_malloc_spare(&scratch_size);
+    if (!block || scratch_size < 256)
+    {
+        DEBUGF("no memory for the seek index\n");
+        return false;
+    }
+
+    /* The smallest step whose offsets fit beside a few gaps. */
+    gaps = nchunks < SEEK_GAPS_FIRST ? nchunks : SEEK_GAPS_FIRST;
+    entries = (size - gaps * sizeof(sample_offset_t)) / sizeof(uint32_t);
+    res->seek_step = (nframes + entries - 1) / entries;
+
+    if (!seek_index_pass(qtmovie, block, size, scratch, scratch_size) ||
+        !res->num_lookup_table ||
+        !res->num_seek_offsets)
+    {
+        DEBUGF("cannot read the tables for the seek index\n");
+        return false;
+    }
+    DEBUGF("seek index: %lu offsets, a frame in %lu, and %lu gaps\n",
+           (unsigned long)res->num_seek_offsets,
+           (unsigned long)res->seek_step,
+           (unsigned long)res->num_lookup_table);
+
+    stream_seek(qtmovie->stream, resume_at);
     return true;
 }
 
@@ -688,7 +950,8 @@ static bool read_chunk_stbl(qtmovie_t *qtmovie, size_t chunk_len)
 
         size_remaining -= sub_chunk_len;
     }
-    return true;
+
+    return build_seek_index(qtmovie);
 }
 
 static bool read_chunk_minf(qtmovie_t *qtmovie, size_t chunk_len)

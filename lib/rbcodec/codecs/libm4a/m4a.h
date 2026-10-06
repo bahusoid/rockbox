@@ -73,6 +73,15 @@ typedef struct
     int32_t sample_to_chunk_offset;
     uint32_t num_sample_to_chunks;
 
+    /* The seek index: seek_offsets[i] is the file offset of frame
+     * i * seek_step.  See demux.c. */
+    uint32_t *seek_offsets;
+    uint32_t num_seek_offsets;
+    uint32_t seek_step;
+
+    /* The first frame, and its file offset, of each chunk that does not
+     * follow straight on from the chunk before it, the first chunk
+     * included. */
     sample_offset_t *lookup_table;
     uint32_t num_lookup_table;
 
@@ -80,9 +89,12 @@ typedef struct
     uint32_t num_time_to_samples;
     uint32_t time_to_sample_offset;
 
-    uint32_t *sample_byte_sizes;
+    /* The frame sizes and chunk offsets stay in the file; they are read
+     * once, to make the seek index. */
     uint32_t num_sample_byte_sizes;
     int32_t sample_byte_sizes_offset;
+    uint32_t num_chunks;
+    int32_t chunk_offset_offset;
 
     uint32_t codecdata_len;
     uint8_t codecdata[MAX_CODECDATA_SIZE];
