@@ -214,6 +214,13 @@ static void enable_controller_mci(bool on)
 }
 #endif /* defined(HAVE_MULTIDRIVE) || defined(HAVE_HOTSWAP) */
 
+void sd_enable(bool on)
+{
+    mutex_lock(&sd_mtx);
+    enable_controller_mci(on);
+    mutex_unlock(&sd_mtx);
+}
+
 /* AMS v1 have two different drive interfaces MCI_SD(XPD) and GGU_IDE */
 static void enable_controller(bool on, const int drive)
 {
