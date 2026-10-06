@@ -783,7 +783,7 @@ static int buffer_bookmarks(struct bookmark_list* bookmarks, int first_line)
             }
 
             //TODO: Filter properly, so only filepath is checked. 
-            if (bookmarks->filter_name && !strstr(global_read_buffer, bookmarks->filter_name))
+            if (bookmarks->filter_name && !strstr(global_temp_buffer, bookmarks->filter_name))
             {
                 dest += line_len;
                 bookmarks->total_count--;
