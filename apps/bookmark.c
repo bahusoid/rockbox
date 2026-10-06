@@ -226,8 +226,7 @@ static char* get_mrb_path(void)
 
 bool bookmark_mrb_autoload(void)
 {
-    char max_path[MAX_PATH];
-    return bookmark_load(get_mrb_path(max_path, MAX_PATH), true);
+    return bookmark_load(get_mrb_path(), true);
 }
 
 /* ----------------------------------------------------------------------- */
