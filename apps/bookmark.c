@@ -1165,7 +1165,7 @@ static int select_bookmark(const char* bookmark_file_name,
                 break;
             if (confirm_delete_yesno("", str(LANG_BOOKMARK_CONTEXT_MENU)) == YESNO_YES)
             {
-                delete_bookmark(bookmark_file_name, item);
+                delete_bookmark(bookmark_file_name, item, bookmarks->filter_name);
                 bookmarks->reload = true;
             }
             refresh = true;
