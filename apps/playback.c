@@ -2017,7 +2017,7 @@ static int audio_load_albumart(struct track_info *infop,
                               &albumart_slots[i].dim))
             {
                 int fd = open(path, O_RDONLY);
-                long fs = filesize(fd);
+                long fs = ffilesize(fd);
                 close(fd);
 
                 hid = fs > MAX_AA_SIZE
