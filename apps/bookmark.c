@@ -616,6 +616,9 @@ static void get_track_resume_info(struct resume_info *resume_info)
 /* ----------------------------------------------------------------------- */
 static bool bookmark_has_ignore(struct resume_info *resume_info)
 {
+    if (global_settings.alt_settings_enable)
+        return false;
+
     if (!resume_info->id3)
         return false;
 
