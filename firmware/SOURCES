@@ -183,7 +183,8 @@ target/hosted/hiby/hibylinux_codec.c
 
 #if defined(HIBY_R1) && !defined(SIMULATOR)
 target/hosted/hiby/usb-hiby-gadget.c
-target/hosted/hiby/r1/button-r1t-r1.c
+target/hosted/hiby/r1/button-r1.c
+target/hosted/hiby/r1/powermgmt-r1.c
 target/hosted/hiby/debug-hiby.c
 #ifndef BOOTLOADER
 target/hosted/hiby/r1/led-r1.c
