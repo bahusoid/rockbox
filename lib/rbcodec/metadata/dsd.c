@@ -62,7 +62,7 @@ static bool parse_dsf(int fd, struct mp3entry *id3, const unsigned char *head)
     set_common(id3, le32(fmt + 28), le64(fmt + 36), le64(head + 12));
     id3->first_frame_offset = 92;
 
-    if (metadata_offset && metadata_offset + 10 < (uint64_t)filesize(fd) &&
+    if (metadata_offset && metadata_offset + 10 < (uint64_t)ffilesize(fd) &&
         lseek(fd, metadata_offset, SEEK_SET) >= 0)
     {
         unsigned char tag[10];
@@ -84,7 +84,7 @@ static bool parse_dff(int fd, struct mp3entry *id3)
     uint32_t rate = 0;
     uint32_t channels = 0;
     uint64_t dsd_size = 0;
-    off_t end = filesize(fd);
+    off_t end = ffilesize(fd);
 
     if (lseek(fd, 16, SEEK_SET) < 0)
         return false;
