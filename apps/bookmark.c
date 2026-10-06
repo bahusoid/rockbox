@@ -1006,7 +1006,7 @@ static bool delete_bookmark(const char* bookmark_file_name, int bookmark_id, con
         int bookmark_count = 0;
         while (read_line(bookmark_file, global_temp_buffer,
                          sizeof(global_temp_buffer)) > 0)        {
-            const bool skip = (!filter_name || strstr(global_read_buffer, filter_name)) 
+            const bool skip = (!filter_name || strstr(global_temp_buffer, filter_name)) 
             && bookmark_count++ == bookmark_id;
 
             if (!skip)
