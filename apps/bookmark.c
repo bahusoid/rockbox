@@ -1372,7 +1372,8 @@ bool bookmark_autobookmark(bool prompt_ok)
     if (update)
         return write_bookmark(BMARK_CREATE_FILE | BMARK_CHECK_IGNORE);
 
-    switch (global_settings.autocreatebookmark)
+    int autocreatebookmark = get_autocreatebookmark();
+    switch (autocreatebookmark)
     {
         case BOOKMARK_YES:
             return write_bookmark(BMARK_CREATE_FILE | BMARK_CHECK_IGNORE);
