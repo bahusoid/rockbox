@@ -91,6 +91,9 @@
 #endif
 
 #include "audio_thread.h"
+#if defined(HAVE_HIBY_BLUETOOTH) && !defined(SIMULATOR)
+#include "bt-hiby.h"
+#endif
 #include "playback.h"
 #include "tdspeed.h"
 #if defined(HAVE_RECORDING) && !defined(SIMULATOR)
@@ -462,6 +465,9 @@ static void init(void)
     shortcuts_init();
 
     audio_init();
+#if defined(HAVE_HIBY_BLUETOOTH) && !defined(SIMULATOR)
+    hiby_bt_init();
+#endif
     talk_announce_voice_invalid(); /* notify user w/ voice prompt if voice file invalid */
     settings_apply_skins();
 

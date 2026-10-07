@@ -51,10 +51,7 @@
 #include "iap.h"
 #endif
 #if defined(HAVE_HIBY_BLUETOOTH) && !defined(SIMULATOR) && !defined(BOOTLOADER)
-#include "hiby_bluetooth.h"
-const char *hiby_pcm_get_bt_mac(void);
-bool bt_is_enabled_fast(void);
-bool bt_can_autoconnect(void);
+#include "bt-hiby.h"
 #endif
 #ifndef BOOTLOADER
 #include "settings.h"
@@ -184,7 +181,6 @@ static void check_audio_peripheral_state(void)
     }
 #endif
 #if defined(HAVE_HIBY_BLUETOOTH) && !defined(SIMULATOR)
-    static long last_bt_event_check = 0;
     static long last_input_device_check = 0;
 
     long now = current_tick;
@@ -195,20 +191,11 @@ static void check_audio_peripheral_state(void)
             if (button_add_input_device(i))
                 last_input_device_check = last_device_event;
 
-    if (bt_can_autoconnect() && check_window && TIME_AFTER(now, last_bt_event_check + HZ/2))
-    {
-        bool bt_connected = bt_is_connected_fast();
-        const char *bt_mac = hiby_pcm_get_bt_mac();
-        if (!bt_mac && bt_connected)
-        {
-            button_queue_post_remove_head(SYS_BT_PLUGGED, 0);
-        }
-        else if (bt_mac && !bt_connected)
-        {
-            button_queue_post_remove_head(SYS_BT_UNPLUGGED, 0);
-        }
-        last_bt_event_check = now;
-    }
+    /* Bluetooth audio routing runs on its own thread (bt-hiby.c); only
+     * hand its connect/disconnect notifications to the UI here. */
+    long bt_event = hiby_bt_take_event();
+    if (bt_event)
+        button_queue_post_remove_head(bt_event, 0);
 #endif
 }
 #endif /* !defined(BOOTLOADER) */
