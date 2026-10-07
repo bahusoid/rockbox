@@ -116,7 +116,14 @@ void system_init(void)
     sigaction(SIGABRT, &sa, NULL);
     sigaction(SIGFPE, &sa, NULL);
     sigaction(SIGSEGV, &sa, NULL);
+#if defined(HIBY_LINUX)
+    /* Writing to a pipe or socket whose peer went away (a Bluetooth sink
+     * vanishing under BlueALSA, a helper process exiting...) must fail
+     * with EPIPE, not bring up the crash screen. */
+    signal(SIGPIPE, SIG_IGN);
+#else
     sigaction(SIGPIPE, &sa, NULL);
+#endif
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGBUS, &sa, NULL);
     sigaction(SIGTERM, &sa, NULL);

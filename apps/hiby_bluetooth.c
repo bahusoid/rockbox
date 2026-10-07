@@ -22,16 +22,13 @@
 #include "lang.h"
 #include "settings.h"
 #include "hiby_bluetooth.h"
-#include <sys/wait.h>
 
 #if defined(HIBY_LINUX) && !defined(SIMULATOR)
 
 
 #include <ctype.h>
-#include <dirent.h>
 #include <fcntl.h>
 #include <stdio.h>
-#include <stdarg.h>
 #include <unistd.h>
 
 #include "kernel.h"
@@ -42,28 +39,26 @@
 #include "misc.h"
 #include "splash.h"
 #include "gui/list.h"
-#include "pcm-alsa.h"
 #include "yesno.h"
 #include "talk.h"
+#include "bt-hiby.h"
 
-/* HiBy hosted build provides dynamic output routing helper in its
- * target-specific PCM implementation. */
-int pcm_alsa_switch_playback_device(const char *device);
-void pcm_alsa_close_device(const char *device);
-void hiby_pcm_set_bt_mac(const char *mac);
+/* Threading: everything here runs on the UI thread. Anything slow
+ * (pairing, connecting, routing audio, codec changes, power scripts) is
+ * handed to the Bluetooth manager thread (bt-hiby.c) and waited for with
+ * the Rockbox sleep(), so playback keeps going meanwhile. Functions passed
+ * to HIBY_BT_CMD_RUN run on that pthread: no Rockbox kernel calls there. */
+
 static bool bt_ctl_run(const char *arg1, const char *arg2, const char *success_str);
-static bool bt_get_active_mac(char *mac_out, size_t mac_out_len);
 
 #define BT_MAX_DEVICES 32
 #define BT_NAME_LEN 80
-#define BT_LOCAL_PLAYBACK_DEVICE "plughw:0,0"
 #define BT_DEVICE_PICK_CANCEL (-1)
 #define BT_DEVICE_PICK_SCAN (-2)
 #define BT_MAX_CODECS 8
 #define BT_CODEC_NAME_LEN 16
 #define BOOT_SETTING_FILE ROCKBOX_DIR"/rb_bt_on.txt"
 #define BT_SYS_PATH "/sys/class/bluetooth"
-#define BT_DEBUG_LOG_FILE "/data/mnt/sd_0/rockbox-bt-debug.log"
 
 const int BT_REMOTE_INPUT_IDX = 4;
 
@@ -87,107 +82,14 @@ struct bt_strlist_data
     int count;
 };
 
+/* Device last picked in the UI (the route itself lives in bt-hiby.c) */
 static char bt_selected_mac[18];
 static char bt_selected_name[BT_NAME_LEN];
-static const char *bt_playback_dev = BT_LOCAL_PLAYBACK_DEVICE;
-static char bt_bt_playback_dev[2][96];
-static unsigned int bt_bt_playback_dev_next = 0;
-static char bt_active_codec[16];
 
-static bool bt_wait_for_bluealsa_pcm(const char *mac, int timeout_ticks);
-static void bt_set_active_codec(const char *mac);
-static bool bt_bluealsa_pcm_ready(const char *mac);
-static bool bt_is_connected(const char *mac);
 static bool bt_prepare_stack(bool suspended);
-static void bt_connect_device(const struct bt_device *device);
+static bool bt_connect_device(const struct bt_device *device);
 static void bt_disconnect(void);
-static bool is_busy = false;
 
-
-int run_with_timeout(const char *cmd, int timeout_secs) {
-    pid_t pid = fork();
-    if (pid == 0) {
-        // child: execute command
-        execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
-        _exit(127); // exec failed
-    }
-
-    // parent: wait with timeout
-    int status;
-    for (int i = 0; i < timeout_secs; i++) {
-        pid_t done = waitpid(pid, &status, WNOHANG);
-        if (done == pid) {
-            // child finished
-            if (WIFEXITED(status)) {
-                return WEXITSTATUS(status);
-            } else {
-                return -1; // abnormal termination
-            }
-        }
-        sleep(HZ/4);
-    }
-
-    // timeout reached → send SIGINT (Ctrl+C)
-    kill(pid, SIGINT);
-    // optionally escalate if still alive
-    sleep(1);
-    if (waitpid(pid, &status, WNOHANG) == 0) {
-        kill(pid, SIGKILL);
-        waitpid(pid, &status, 0);
-    }
-    return -2; // indicate timeout
-}
-
-void hiby_debug_log(const char *format, ...)
-{
-    return;
-    char line[512];
-    va_list ap;
-    int fd;
-    int len;
-
-    va_start(ap, format);
-    len = vsnprintf(line, sizeof(line) - 1, format, ap);
-    va_end(ap);
-
-    if (len < 0)
-        return;
-    if (len >= (int)sizeof(line) - 1)
-        len = sizeof(line) - 2;
-    line[len++] = '\n';
-
-    fd = open(BT_DEBUG_LOG_FILE, O_WRONLY | O_CREAT | O_APPEND, 0666);
-    if (fd < 0)
-        return;
-
-    write(fd, line, len);
-    fsync(fd);
-    close(fd);
-}
-
-int count_items(const char *path, int max_count){
-    
-    DIR *dir = opendir(path);
-    if (!dir) return -1;
-
-    int count = 0;
-    struct dirent *entry;
-
-    while ((entry = readdir(dir)) != NULL) {
-        if (entry->d_name[0] == '.') {
-            if (entry->d_name[1] == '\0' || 
-               (entry->d_name[1] == '.' && entry->d_name[2] == '\0')) {
-                continue;
-               }
-        }
-        if (++count >= max_count) {
-            break;
-        }
-    }
-
-    closedir(dir);
-    return count;
-}
 
 bool bt_is_suspended_fast(bool check_boot_file)
 {
@@ -195,27 +97,61 @@ bool bt_is_suspended_fast(bool check_boot_file)
     && (!check_boot_file || access(PIVOT_ROOT BOOT_SETTING_FILE, F_OK) != 0);
 }
 
-bool bt_is_connected_fast(void)
+/* Run cmd on the Bluetooth manager thread and wait for it here. The
+ * caller shows a splash first if it can take a while. */
+static int bt_wait_cmd(const struct hiby_bt_cmd *cmd)
 {
-    return count_items(BT_SYS_PATH, 2) > 1;
+    int result = HIBY_BT_ERR_BUSY;
+
+    if (!hiby_bt_cmd_start(cmd))
+    {
+        /* No manager: a plain job can still run right here */
+        if (cmd->id == HIBY_BT_CMD_RUN && cmd->fn)
+            return cmd->fn(cmd->arg);
+        return HIBY_BT_ERR_UNAVAILABLE;
+    }
+
+    while (!hiby_bt_cmd_poll(&result))
+        sleep(HZ/20);
+
+    return result;
+}
+
+static int bt_run_job(int (*fn)(void *arg), void *arg)
+{
+    struct hiby_bt_cmd cmd = { .id = HIBY_BT_CMD_RUN, .fn = fn, .arg = arg };
+    return bt_wait_cmd(&cmd);
+}
+
+static void bt_route_local(void)
+{
+    struct hiby_bt_cmd cmd = { .id = HIBY_BT_CMD_ROUTE_LOCAL };
+    bt_wait_cmd(&cmd);
+}
+
+/* ---- jobs: run on the manager pthread ---- */
+
+static int bt_job_shell(void *arg)
+{
+    return hiby_bt_exec((const char *)arg, NULL, 0, 30000) == 0 ?
+           HIBY_BT_OK : HIBY_BT_ERR_UNAVAILABLE;
+}
+
+static int bt_job_power(void *arg)
+{
+    char out[256];
+    bool on = arg != NULL;
+
+    hiby_bt_exec(on ? "exec bluetoothctl power on" : "exec bluetoothctl power off",
+                 out, sizeof(out), 5000);
+    return strstr(out, on ? "power on succeeded" : "power off succeeded") ?
+           HIBY_BT_OK : HIBY_BT_ERR_UNAVAILABLE;
 }
 
 static void bt_suspend(void)
 {
-    system("/usr/bin/bt_suspend");
-}
-
-static const char *bt_make_bt_playback_dev(const char *mac, const char *codec)
-{
-    char *route = bt_bt_playback_dev[bt_bt_playback_dev_next];
-
-    bt_bt_playback_dev_next ^= 1;
-
-    char* codec_str = codec ? ",CODEC=": "";
-    codec = codec ? codec : "";
-    snprintf(route, sizeof(bt_bt_playback_dev[0]),
-             "bluealsa:DEV=%s,PROFILE=a2dp%s%s", mac, codec_str, codec);
-    return route;
+    bt_route_local();
+    bt_run_job(bt_job_shell, "/usr/bin/bt_suspend");
 }
 
 static int bt_simplelist_ok_cancel(int action, struct gui_synclist *lists)
@@ -250,8 +186,11 @@ static int bt_devicelist_callback(int action, struct gui_synclist *lists)
         struct bt_device* bt_device = &ctx->devices[lists->selected_item - 1];
         if (bt_device->paired && confirm_delete_yesno(bt_device->name, NULL) == YESNO_YES)
         {
+            struct hiby_bt_route route;
+
             bt_enable();
-            if (*bt_active_codec && strcmp(bt_selected_mac, bt_device->mac) == 0)
+            hiby_bt_get_route(&route);
+            if (route.connected && strcasecmp(route.mac, bt_device->mac) == 0)
                 bt_disconnect();
 
             if (bt_ctl_run("remove", bt_device->mac, "has been removed"))
@@ -433,58 +372,6 @@ static void bt_trim(char *s)
         s[--len] = '\0';
 }
 
-static bool bt_has_mac_pattern(const char *p, char sep)
-{
-    int i;
-
-    for (i = 0; i < 17; i++)
-    {
-        if ((i % 3) == 2)
-        {
-            if (p[i] != sep)
-                return false;
-        }
-        else if (!isxdigit((unsigned char)p[i]))
-        {
-            return false;
-        }
-    }
-
-    return true;
-}
-
-static bool bt_extract_mac_from_line(const char *line, char *mac_out, size_t mac_out_len)
-{
-    size_t i, len;
-
-    if (!line || mac_out_len < 18)
-        return false;
-
-    len = strlen(line);
-    if (len < 17)
-        return false;
-
-    for (i = 0; i + 17 <= len; i++)
-    {
-        char sep = line[i + 2];
-        if (sep != ':' && sep != '_')
-            continue;
-        if (!bt_has_mac_pattern(&line[i], sep))
-            continue;
-
-        snprintf(mac_out, mac_out_len, "%c%c:%c%c:%c%c:%c%c:%c%c:%c%c",
-            toupper((unsigned char)line[i + 0]), toupper((unsigned char)line[i + 1]),
-            toupper((unsigned char)line[i + 3]), toupper((unsigned char)line[i + 4]),
-            toupper((unsigned char)line[i + 6]), toupper((unsigned char)line[i + 7]),
-            toupper((unsigned char)line[i + 9]), toupper((unsigned char)line[i + 10]),
-            toupper((unsigned char)line[i + 12]), toupper((unsigned char)line[i + 13]),
-            toupper((unsigned char)line[i + 15]), toupper((unsigned char)line[i + 16]));
-        return true;
-    }
-
-    return false;
-}
-
 static void bt_mac_to_underscore(const char *mac, char *out, size_t out_len)
 {
     size_t i, n = 0;
@@ -545,11 +432,12 @@ static int bt_device_sort_cmp(const void *a, const void *b)
 static bool bt_ctl_run(const char *arg1, const char *arg2, const char *success_str)
 {
     char cmd[256];
-    snprintf(cmd, sizeof(cmd), "bluetoothctl %s %s | grep -q '%s'", arg1, arg2, success_str);
-    int status = system(cmd);
-    if (status == 0)
-        return true;
-    return false;
+    char out[512];
+
+    snprintf(cmd, sizeof(cmd), "exec bluetoothctl %s %s", arg1, arg2);
+    if (hiby_bt_exec(cmd, out, sizeof(out), 10000) < 0)
+        return false;
+    return !success_str || strstr(out, success_str) != NULL;
 }
 
 /* Parse "Device XX:XX:XX:XX:XX:XX Name" lines from a bluetoothctl command. */
@@ -682,198 +570,7 @@ static void bt_set_selected(const struct bt_device *device)
     {
         bt_selected_mac[0] = '\0';
         bt_selected_name[0] = '\0';
-        bt_active_codec[0] = '\0';
     }
-}
-
-static void bt_kick_audio_if_playing(void)
-{
-    int status = audio_status();
-    if ((status & AUDIO_STATUS_PLAY) && !(status & AUDIO_STATUS_PAUSE))
-    {
-        audio_pause();
-        sleep(HZ / 4);
-        audio_resume();
-    }
-}
-
-void bt_route_to_local(void)
-{
-    bt_playback_dev = BT_LOCAL_PLAYBACK_DEVICE;
-    bt_active_codec[0] = '\0';
-    hiby_pcm_set_bt_mac(NULL);
-    pcm_alsa_switch_playback_device(bt_playback_dev);
-    bt_kick_audio_if_playing();
-}
-
-static bool bt_route_to_bluetooth(const char *mac, const char* codec)
-{
-    int rc;
-
-    if (!mac || !mac[0])
-        return false;
-
-    bt_playback_dev = bt_make_bt_playback_dev(mac, codec);
-
-    if (!bt_wait_for_bluealsa_pcm(mac, HZ * 6))
-    {
-        bt_route_to_local();
-        return false;
-    }
-
-    if (!codec)
-        bt_set_active_codec(mac);
-    else
-    {
-        //bt_set_active_codec hangs if called after codec switching. So just believe...
-        strcpy(bt_active_codec, codec);
-    }
-
-    rc = -1;
-    if (*bt_active_codec)
-        rc = pcm_alsa_switch_playback_device(bt_playback_dev);
-    if (rc == 0)
-    {
-        hiby_pcm_set_bt_mac(mac);
-        bt_kick_audio_if_playing();
-        return true;
-    }
-
-    bt_route_to_local();
-    return false;
-}
-
-static bool bt_is_connected(const char *mac)
-{
-    if (!mac || !*mac)
-        return false;
-
-    return bt_bluealsa_pcm_ready(mac);
-}
-
-static bool bt_bluealsa_pcm_ready(const char *mac)
-{
-    char line[256];
-    char mac_u[18];
-    FILE *fp;
-
-    if (!mac || !*mac)
-        return false;
-
-    bt_mac_to_underscore(mac, mac_u, sizeof(mac_u));
-    fp = popen("bluealsa-cli list-pcms 2>/dev/null", "r");
-    if (!fp)
-        return false;
-
-    while (fgets(line, sizeof(line), fp))
-    {
-        if (strstr(line, mac_u) && strstr(line, "/a2dpsrc/sink"))
-        {
-            pclose(fp);
-            return true;
-        }
-    }
-
-    pclose(fp);
-    return false;
-}
-
-static void bt_get_device_name(char * mac, char *name_out)
-{
-    //TODO: reuse code from bt_ctl_run
-
-    char cmd[128];
-    char line[256];
-    FILE *fp;
-
-    if (!mac || !name_out)
-        return;
-
-    name_out[0] = '\0';
-    snprintf(cmd, sizeof(cmd), "bluetoothctl info %s 2>/dev/null", mac);
-    fp = popen(cmd, "r");
-    if (!fp)
-        return;
-
-    while (fgets(line, sizeof(line), fp))
-    {
-        char *p = line;
-
-        while (*p == ' ' || *p == '\t')
-            p++;
-
-        if (strncmp(p, "Name:", 5) != 0)
-            continue;
-
-        p += 5;
-        while (*p == ' ' || *p == '\t')
-            p++;
-
-        bt_trim(p);
-        strcpy(name_out, p);
-        break;
-    }
-
-    pclose(fp);
-}
-
-static bool bt_get_active_mac(char *mac_out, size_t mac_out_len)
-{
-    FILE *fp;
-    char line[256];
-
-    if (!mac_out || mac_out_len < 18)
-        return false;
-
-    mac_out[0] = '\0';
-    fp = popen("bluealsa-cli list-pcms 2>/dev/null", "r");
-    if (fp)
-    {
-        while (fgets(line, sizeof(line), fp))
-        {
-            if (!strstr(line, "/a2dpsrc/sink"))
-                continue;
-            if (bt_extract_mac_from_line(line, mac_out, mac_out_len))
-            {
-                pclose(fp);
-                return true;
-            }
-        }
-        pclose(fp);
-    }
-
-    return false;
-}
-
-static bool bt_wait_for_bluealsa_pcm(const char *mac, int timeout_ticks)
-{
-    int ticks = 0;
-
-    if (timeout_ticks < HZ / 2)
-        timeout_ticks = HZ / 2;
-
-    while (ticks < timeout_ticks)
-    {
-        if (bt_bluealsa_pcm_ready(mac))
-            return true;
-
-        sleep(HZ / 5);
-        ticks += HZ / 5;
-    }
-
-    return false;
-}
-
-static bool bt_try_set_codec(const char *pcm_path, const char *codec)
-{
-    char cmd[256];
-    int rc;
-
-    snprintf(cmd, sizeof(cmd),
-             "bluealsa-cli codec '%s' %s >/dev/null 2>&1",
-             pcm_path, codec);
-    rc = system(cmd);
-    return (rc == 0);
 }
 
 static void bt_build_pcm_path(const char *mac, char *path, size_t path_len)
@@ -897,42 +594,10 @@ void bt_bluealsa_change_volume(int l, int r, const char* mac)
     system(cmd);
 }
 
-static void bt_set_active_codec(const char *mac)
-{
-    char pcm_path[96];
-    char cmd[256];
-    char line[256];
-    FILE *fp;
-
-    if (!mac || !*mac)
-        return;
-
-    bt_active_codec[0] = '\0';
-    bt_build_pcm_path(mac, pcm_path, sizeof(pcm_path));
-    //snprintf(cmd, sizeof(cmd), "bluealsa-cli codec '%s' 2>/dev/null", pcm_path);
-    snprintf(cmd, sizeof(cmd), "bluealsa-cli info '%s' 2>/dev/null", pcm_path);
-    fp = popen(cmd, "r");
-    if (!fp)
-        return;
-
-    while (fgets(line, sizeof(line), fp))
-    {
-        if (strncmp(line, "Selected codec:", 15) == 0)
-        {
-            const char *p = line + 15;
-            while (*p == ' ' || *p == '\t') p++;
-            snprintf(bt_active_codec, sizeof(bt_active_codec), "%s", p);
-            bt_trim(bt_active_codec);
-            break;
-        }
-    }
-
-    pclose(fp);
-}
-
 bool bt_disable(void)
 {
-    return bt_ctl_run("power", "off", "power off succeeded");
+    bt_route_local();
+    return bt_run_job(bt_job_power, NULL) == HIBY_BT_OK;
 }
 
 void wait_for_bt_init(void)
@@ -951,9 +616,7 @@ void wait_for_bt_init(void)
 
 bool bt_enable(void)
 {
-     return bt_ctl_run("power", "on", "power on succeeded");
-    //return system("/usr/bin/bt_enable | grep 'Powered: 1'", "r") == 0;
-    //return system("bt-adapter --set \"Powered\" \"On\" | grep 'Powered: 1'") == 0;
+    return bt_run_job(bt_job_power, (void *)1) == HIBY_BT_OK;
 }
 
 static bool bt_prepare_stack(bool suspended)
@@ -962,9 +625,12 @@ static bool bt_prepare_stack(bool suspended)
         return true;
 
     splash(0, ID2P(LANG_BT_SUSPENDED_RESUMING));
-    system("/usr/bin/bt_suspend && /usr/bin/bt_resume");
+    int result = bt_run_job(bt_job_shell,
+        "/usr/bin/bt_suspend ; /usr/bin/bt_resume ; bluetoothctl power on | grep -q 'power on succeeded'");
     int fd = open(BOOT_SETTING_FILE, O_RDWR | O_CREAT | O_TRUNC);
     close(fd);
+    if (result == HIBY_BT_OK)
+        return true;
 
     return bt_enable();
 }
@@ -1013,8 +679,7 @@ static void bt_show_devices(void)
 
         if (idx >= 0 && idx < count)
         {
-            bt_connect_device(&devices[idx]);
-            if (bt_active_codec[0])
+            if (bt_connect_device(&devices[idx]))
                 bt_show_status();
             else
                 continue;
@@ -1023,83 +688,60 @@ static void bt_show_devices(void)
     }
 }
 
-static void bt_connect_device(const struct bt_device *device)
+/* Returns true once audio is routed to the device */
+static bool bt_connect_device(const struct bt_device *device)
 {
-    const char *mac;
+    struct hiby_bt_cmd cmd = { .id = HIBY_BT_CMD_CONNECT };
+    int result;
 
     if (!device || !device->mac[0])
-        return;
-
-    mac = device->mac;
-
-    // disallow for now multiple connections.
-    if (bt_active_codec[0] && bt_selected_mac[0] && strcmp(bt_selected_mac, mac) != 0)
-        bt_disconnect();
+        return false;
 
     splash(0, ID2P(LANG_BT_CONNECTING));
 
     if (!bt_prepare_stack(false))
     {
         splash(HZ * 2, ID2P(LANG_BT_UNAVAILABLE));
-        return;
+        return false;
     }
-    is_busy = true;
 
-    if (!device->paired)
+    splash(0, ID2P(LANG_BT_CONNECTING));
+
+    snprintf(cmd.mac, sizeof(cmd.mac), "%s", device->mac);
+    snprintf(cmd.name, sizeof(cmd.name), "%s", device->name);
+    cmd.pair = !device->paired;
+
+    result = bt_wait_cmd(&cmd);
+    switch (result)
     {
-        bt_ctl_run("trust", mac, NULL);
-        if (!bt_ctl_run("pair", mac, "Pairing successful"))
-        {
+        case HIBY_BT_OK:
+            bt_set_selected(device);
+            splash(HZ, ID2P(LANG_BT_CONNECTED));
+            return true;
+        case HIBY_BT_ERR_PAIR:
             splash(HZ * 2, ID2P(LANG_BT_PAIR_FAILED));
-            is_busy = false;
-            return;
-        }
-        //sleep(HZ / 2);
-    }
-
-    if (!bt_ctl_run("connect", mac, "Connection successful"))
-    {
-        char active_mac[18];
-        // Make sure it's not a race with firmware auto-connection
-        sleep(HZ/2);
-        bt_get_active_mac(active_mac, sizeof(active_mac));
-        if (strcmp(active_mac, mac) != 0)
-        {
+            break;
+        case HIBY_BT_ERR_ROUTE:
+            bt_set_selected(device);
+            splash(HZ * 2, ID2P(LANG_BT_CONNECTED_NO_ROUTE));
+            break;
+        case HIBY_BT_ERR_UNAVAILABLE:
+            splash(HZ * 2, ID2P(LANG_BT_UNAVAILABLE));
+            break;
+        default:
             splash(HZ * 2, ID2P(LANG_BT_CONNECT_FAILED));
-            is_busy = false;
-            return;
-        }
+            break;
     }
 
-    bt_set_selected(device);
-
-    if (bt_route_to_bluetooth(mac, NULL))
-        splash(HZ, ID2P(LANG_BT_CONNECTED));
-    else
-        splash(HZ * 2, ID2P(LANG_BT_CONNECTED_NO_ROUTE));
-
-    is_busy = false;
+    return false;
 }
 
 static void bt_disconnect(void)
 {
-    is_busy = true;
+    struct hiby_bt_cmd cmd = { .id = HIBY_BT_CMD_DISCONNECT };
 
-    //bt_set_selected(NULL);
-    bt_active_codec[0] = 0;
-    bt_route_to_local();
-
-    char mac[18];
-    char cmd[96];
-
-    if (bt_get_active_mac(mac, sizeof(mac)))
-    {
-        splash(0, ID2P(LANG_BT_DISCONNECTING));
-        snprintf(cmd, sizeof(cmd), "bluetoothctl disconnect %s >/dev/null 2>&1", mac);
-        system(cmd);
-    }
-
-    is_busy = false;
+    splash(0, ID2P(LANG_BT_DISCONNECTING));
+    bt_wait_cmd(&cmd);
     splash(HZ/4, ID2P(LANG_BT_DISCONNECTED));
 }
 
@@ -1194,54 +836,19 @@ static void bt_show_codec_picker(const char *mac)
 
     if (info.selection >= 0 && info.selection < count)
     {
-        //pcm_alsa_close_device(bt_playback_dev);
-        bt_route_to_local();
-        char pcm_path[96];
-        bt_build_pcm_path(mac, pcm_path, sizeof(pcm_path));
-        //This seems to work more reliable with active playback, but setting seems doesn't stick through reboots (?)
-        //if (bt_route_to_bluetooth(mac, codecs[info.selection]))
+        struct hiby_bt_cmd cmd = { .id = HIBY_BT_CMD_SET_CODEC };
 
-        if (!bt_try_set_codec(pcm_path, codecs[info.selection]) || !bt_route_to_bluetooth(mac, NULL))
+        snprintf(cmd.codec, sizeof(cmd.codec), "%s", codecs[info.selection]);
+        splash(0, ID2P(LANG_BT_CONNECTING));
+        if (bt_wait_cmd(&cmd) != HIBY_BT_OK)
             splash(HZ, ID2P(LANG_BT_CODEC_CHANGE_FAILED));
     }
-}
-
-bool bt_can_autoconnect(void)
-{
-    return !is_busy && pcm_is_initialized();
-}
-
-bool bt_autoconnection_route_to_bluetooth(char* active_mac, bool bt_on)
-{
-    if (is_busy)
-        return false;
-
-    is_busy = true;
-    bool bt_connected = bt_on && bt_get_active_mac(active_mac, 18);
-    bool active_mac_changed = bt_connected && (strcmp(bt_selected_mac, active_mac) != 0);
-    /* Auto-route to BT if headphone is connected but output is still local (connected by Hiby OS) */
-    if (bt_connected && 
-        (active_mac_changed || strcmp(bt_playback_dev, BT_LOCAL_PLAYBACK_DEVICE) == 0 ))
-    {
-       //splash(0, "Bluetooth connection detected.\nRouting audio to Bluetooth...");
-        //TODO: Auto connection seems to ignore codec preference
-        // Should we do full reconnection?
-        if (active_mac_changed)
-        {
-            bt_get_device_name(active_mac, bt_selected_name);
-            strcpy(bt_selected_mac, active_mac);
-        }
-        bt_route_to_bluetooth(active_mac, NULL);
-        //splash(HZ/5, "Done.");
-    }
-    is_busy = false;
-    return bt_connected;
 }
 
 static void bt_show_status(void)
 {
     struct simplelist_info info;
-    char active_mac[18];
+    struct hiby_bt_route route;
     bool bt_on = false;
     int sel;
 
@@ -1254,7 +861,14 @@ static void bt_show_status(void)
     }
     while (1)
     {
-        bool bt_connected = bt_autoconnection_route_to_bluetooth(active_mac, bt_on);
+        hiby_bt_get_route(&route);
+        bool bt_connected = bt_on && route.connected;
+        if (bt_connected)
+        {
+            snprintf(bt_selected_mac, sizeof(bt_selected_mac), "%s", route.mac);
+            if (route.name[0])
+                snprintf(bt_selected_name, sizeof(bt_selected_name), "%s", route.name);
+        }
 
         int line_idx = 0;
         int bt_toggle_line;
@@ -1282,7 +896,7 @@ static void bt_show_status(void)
             if (bt_connected)
             {
                 simplelist_addline("%s: %s", (const char *)str(LANG_BT_CODEC),
-                       bt_active_codec[0] ? bt_active_codec : (const char *)str(LANG_UNKNOWN));
+                       route.codec[0] ? route.codec : (const char *)str(LANG_UNKNOWN));
                 codec_line = line_idx++;
             }
             simplelist_addline("%s: %s", str(LANG_BT_MAC), bt_selected_mac);
@@ -1298,7 +912,9 @@ static void bt_show_status(void)
             line_idx++;
         }
 
-        simplelist_addline("%s: %s", (const char *)str(LANG_BT_OUTPUT), bt_playback_dev);
+        simplelist_addline("%s: %s", (const char *)str(LANG_BT_OUTPUT),
+                           route.connected ? (const char *)str(LANG_BT_BLUETOOTH) :
+                                             (const char *)str(LANG_BT_LOCAL));
         line_idx++;
 
         info.count = simplelist_get_line_count();
@@ -1328,8 +944,7 @@ static void bt_show_status(void)
             }
             else if (t_info.selection > 0)
             {
-                button_remove_input_device(BT_REMOTE_INPUT_IDX);
-                bt_route_to_local();
+                //button_remove_input_device(BT_REMOTE_INPUT_IDX);
                 if (suspend)
                 {
                     bt_suspend();
@@ -1344,9 +959,9 @@ static void bt_show_status(void)
             }
             suspended = !bt_on && suspend;
         }
-        else if (sel == codec_line && active_mac[0])
+        else if (sel == codec_line && route.connected)
         {
-            bt_show_codec_picker(active_mac);
+            bt_show_codec_picker(route.mac);
         }
         else if (sel == device_line && bt_on && bt_selected_mac[0])
         {

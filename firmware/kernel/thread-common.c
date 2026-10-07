@@ -175,6 +175,18 @@ unsigned int thread_self(void)
     return __running_self_entry()->id;
 }
 
+#if (CONFIG_PLATFORM & PLATFORM_HOSTED)
+/* On hosted builds the executable exports its global symbols, and the
+ * dynamic linker binds shared libraries' calls to libc names to them. A
+ * library calling sleep(seconds) (the BlueALSA ALSA plugin does, from its
+ * own threads) would then run the Rockbox sleep(ticks) on a foreign OS
+ * thread and corrupt the scheduler. Keep these two out of the dynamic
+ * symbol table so libraries get libc's. */
+#define KERNEL_PRIVATE_SYM __attribute__((visibility("hidden")))
+#else
+#define KERNEL_PRIVATE_SYM
+#endif
+
 /*---------------------------------------------------------------------------
  * Suspends a thread's execution for at least the specified number of ticks.
  *
@@ -188,7 +200,7 @@ unsigned int thread_self(void)
  *       a thread is suspended before it runs again.
  *---------------------------------------------------------------------------
  */
-unsigned sleep(unsigned ticks)
+KERNEL_PRIVATE_SYM unsigned sleep(unsigned ticks)
 {
     /* In certain situations, certain bootloaders in particular, a normal
      * threading call is inappropriate. */
@@ -206,7 +218,7 @@ unsigned sleep(unsigned ticks)
  * run, immediately returns control back to the calling thread.
  *---------------------------------------------------------------------------
  */
-void yield(void)
+KERNEL_PRIVATE_SYM void yield(void)
 {
     /* In certain situations, certain bootloaders in particular, a normal
      * threading call is inappropriate. */

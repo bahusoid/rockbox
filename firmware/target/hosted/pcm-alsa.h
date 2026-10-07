@@ -22,6 +22,7 @@
 
 #include <config.h>
 #include <limits.h>
+#include <stdbool.h>
 
 #if defined(HAVE_ALSA_32BIT)
 
@@ -38,5 +39,25 @@ void pcm_alsa_set_capture_device(const char *device);
 
 unsigned int pcm_alsa_get_rate(void);
 unsigned int pcm_alsa_get_xruns(void);
+
+/* Output routing for hot-pluggable devices (e.g. Bluetooth sinks, see the
+ * pcm_alsa_device_is_hotplug() hook). These may block: call them from a
+ * pthread only, never from a Rockbox thread, and from one thread at a time.
+ * Playback carries on across a switch.
+ *
+ * pcm_alsa_route_hotplug: open and configure the device on its own thread
+ *   (the current output keeps playing meanwhile), then switch to it.
+ *   Returns 0, or <0 if it could not be opened within open_timeout_ms (the
+ *   current output is kept then).
+ * pcm_alsa_route_local: back to the local device. silent_start primes it
+ *   with silence first, for when the caller is about to pause anyway.
+ * pcm_alsa_route_hold: no output at all until the next route call; the
+ *   stream just waits (e.g. while the Bluetooth codec is renegotiated).
+ *
+ * Both of the latter release the previous hot-plug device and wait (bounded)
+ * for it to be closed. */
+int pcm_alsa_route_hotplug(const char *device, int open_timeout_ms);
+void pcm_alsa_route_local(bool silent_start);
+void pcm_alsa_route_hold(void);
 
 #endif /* __PCM_ALSA_RB_H__ */
