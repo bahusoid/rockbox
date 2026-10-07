@@ -186,10 +186,11 @@ unsigned int m4a_seek(demux_res_t* demux_res, stream_t* stream,
     uint32_t offset;
     uint64_t sound_sample_i;
     time_to_sample_t *tts_tab = demux_res->time_to_sample;
+    sample_offset_t *tco_tab = demux_res->lookup_table;
+    uint32_t *tsz_tab = demux_res->sample_byte_sizes;
 
     /* First check we have the required metadata - we should always have it. */
-    if (!demux_res->num_time_to_samples || !demux_res->num_sample_byte_sizes ||
-        !demux_res->num_seek_offsets)
+    if (!demux_res->num_time_to_samples || !demux_res->num_sample_byte_sizes)
     {
         return 0;
     }
@@ -225,16 +226,18 @@ unsigned int m4a_seek(demux_res_t* demux_res, stream_t* stream,
         sound_sample_i += time_var;
     }
 
-    /* The last frame the seek index has that is not after 'sample_i'. */
-    if (sample_i >= demux_res->num_sample_byte_sizes)
-        sample_i = demux_res->num_sample_byte_sizes - 1;
-    chunk = sample_i / demux_res->seek_step;
-    if (chunk >= demux_res->num_seek_offsets)
-        chunk = demux_res->num_seek_offsets - 1;
-    chunk_first_sample = chunk * demux_res->seek_step;
-    offset = demux_res->seek_offsets[chunk];
-    /* m4a_check_sample_offset() finds its place again from the start */
-    *lookup_table_idx = 0;
+    /* Find the chunk after 'sample_i'. */
+    for (chunk = 1; chunk < demux_res->num_lookup_table; ++chunk)
+    {
+        if (tco_tab[chunk].sample > sample_i)
+            break;
+    }
+
+    /* The preceding chunk is the one that contains 'sample_i'. */
+    chunk--;
+    *lookup_table_idx = chunk;
+    chunk_first_sample = tco_tab[chunk].sample;
+    offset = tco_tab[chunk].offset;
 
     /* Compute the PCM sample number of the chunk's first sample
      * to get an accurate base for sound_sample_i. */
@@ -266,9 +269,35 @@ unsigned int m4a_seek(demux_res_t* demux_res, stream_t* stream,
         sound_sample_i += time_cnt * time_dur;
     }
 
-    /* That frame is where to go: the one asked for if the index has every
-     * frame, and otherwise less than a step of the index before it. */
-    sample_i = chunk_first_sample;
+    if (demux_res->sample_byte_sizes_offset)
+    {
+        stream->ci->seek_buffer(demux_res->sample_byte_sizes_offset + chunk_first_sample * 4);
+    }
+
+    if (tsz_tab || demux_res->sample_byte_sizes_offset)
+    {
+        /* We have a sample-to-bytes table available so we can do accurate
+         * seeking. Move one sample at a time and update the file offset and
+         * PCM sample offset as we go. */
+        for (i = chunk_first_sample;
+             i < sample_i && i < demux_res->num_sample_byte_sizes; ++i)
+        {
+            /* this could be unnecessary */
+            if (time_cnt == 0 && tts_tab && ++time < demux_res->num_time_to_samples)
+            {
+                time_cnt = tts_tab[time].sample_count;
+                time_dur = tts_tab[time].sample_duration;
+            }
+
+            offset += tsz_tab ? tsz_tab[i] : stream_read_uint32(stream);
+            sound_sample_i += time_dur;
+            time_cnt--;
+        }
+    } else {
+        /* No sample-to-bytes table available so we can only seek to the
+         * start of a chunk, which is often much lower resolution. */
+        sample_i = chunk_first_sample;
+    }
 
     DEBUGF("seek chunk=%lu, chunk_first_sample=%lu, sample_i=%u, soundsample=%lu, offset=%lu\n",
            (unsigned long)chunk,
@@ -292,14 +321,15 @@ unsigned int m4a_seek(demux_res_t* demux_res, stream_t* stream,
  *
  * Seeking uses the following arrays:
  *
- * 1) the seek_offsets array, the seek index, contains the file offset of
- *    every seek_step'th frame.
+ * 1) the lookup_table array contains the file offset for the first sample
+ *    of each chunk.
  *
  * 2) the time_to_sample array contains the duration (in sound samples)
  *    of each sample of data.
  *
- * Locate the last entry of the index before location and go to its frame.
- * Then use time_to_sample to calculate the sound_samples_done value.
+ * Locate the chunk containing location (using lookup_table), find the first
+ * sample of that chunk (using lookup_table). Then use time_to_sample to
+ * calculate the sound_samples_done value.
  */
 unsigned int m4a_seek_raw(demux_res_t* demux_res, stream_t* stream,
     uint32_t file_loc, uint64_t* sound_samples_done,
@@ -313,21 +343,17 @@ unsigned int m4a_seek_raw(demux_res_t* demux_res, stream_t* stream,
     uint32_t time_cnt;
     uint32_t new_pos;
 
-    /* We know the desired byte offset, search for the frame right before
-     * it that the seek index has.  Return it as chunk_sample. */
-    if (!demux_res->num_seek_offsets)
+    /* We know the desired byte offset, search for the chunk right before.
+     * Return the associated sample to this chunk as chunk_sample. */
+    for (i = 1; i < demux_res->num_lookup_table; ++i)
     {
-        return 0;
-    }
-    for (i = 1; i < demux_res->num_seek_offsets; ++i)
-    {
-        if (demux_res->seek_offsets[i] > file_loc)
+        if (demux_res->lookup_table[i].offset > file_loc)
             break;
     }
-    --i; /* We want the last entry _before_ file_loc. */
-    *lookup_table_idx = 0;
-    chunk_sample = i * demux_res->seek_step;
-    new_pos      = demux_res->seek_offsets[i];
+    --i; /* We want the last chunk _before_ file_loc. */
+    *lookup_table_idx = i;
+    chunk_sample = demux_res->lookup_table[i].sample;
+    new_pos      = demux_res->lookup_table[i].offset;
 
     /* Get sound sample offset. */
     i = 0;
