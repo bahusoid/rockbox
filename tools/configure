@@ -4781,6 +4781,11 @@ if [ "$apps" = "bootloader" -o "$app_type" = "checkwps" -o "$app_type" = "warble
     no_utf8proc=1
 fi
 
+#if [ "$target" = "SANSA_E200V2" ]; then
+#DISABLE utf8proc for good
+    no_utf8proc=1
+#fi
+
 cat > autoconf.h.new <<EOF
 /* This header was made by configure */
 #ifndef __BUILD_AUTOCONF_H
