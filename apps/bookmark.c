@@ -196,10 +196,8 @@ static bool bookmark_get_playlist_and_track_hash(const char *bookmark,
     return true;
 }
 
-static char* get_mrb_path(void)
+static char* get_mrb_path(char *dirbuf, size_t dirbuf_sz)
 {
-    char *dirbuf = global_temp_buffer;
-    int dirbuf_sz = TEMP_BUF_SIZE;
     char *pl_dir = NULL;
 
     /* directory config is of the format: "dir: /path/to/dir" */
@@ -226,7 +224,8 @@ static char* get_mrb_path(void)
 
 bool bookmark_mrb_autoload(void)
 {
-    return bookmark_load(get_mrb_path(), true);
+    char path[MAX_PATH];
+    return bookmark_load(get_mrb_path(path, MAX_PATH), true);
 }
 
 /* ----------------------------------------------------------------------- */
@@ -702,7 +701,8 @@ static bool write_bookmark(unsigned int flags)
         {
             /* since we use the same buffer bookmark needs created each time */
             bm = create_bookmark(&name, &namelen, &resume_info);
-            ret = add_bookmark(get_mrb_path(), bm, true);
+            char path[MAX_PATH];
+            ret = add_bookmark(get_mrb_path(path, MAX_PATH), bm, true);
         }
 
         /* writing the directory bookmark */
@@ -1075,8 +1075,7 @@ static int select_bookmark(const char* bookmark_file_name,
     bookmarks->start = 0;
     bookmarks->total_count = 0;
     bookmarks->filter_name = NULL;
-    bookmarks->show_playlist_name
-        = (strcmp(bookmark_file_name, get_mrb_path()) == 0);
+    bookmarks->show_playlist_name = (strstr(bookmark_file_name, RECENT_BOOKMARK_FILE_NAME) != NULL);
 
     gui_synclist_init(&list, &get_bookmark_info,
                       (void*) bookmarks, false, 2, NULL);
@@ -1337,7 +1336,8 @@ bool bookmark_mrb_load()
     bool ret = false;
 
     push_current_activity(ACTIVITY_BOOKMARKSLIST);
-    select_bookmark(get_mrb_path(), false, &bookmark);
+    char path[MAX_PATH];
+    select_bookmark(get_mrb_path(path, MAX_PATH), false, &bookmark);
     if (bookmark != NULL)
     {
         ret = play_bookmark(bookmark);
