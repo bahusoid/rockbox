@@ -35,6 +35,7 @@
 
 #include <stdlib.h>
 #include <stdbool.h>
+#include <string.h>
 #include <alsa/asoundlib.h>
 
 //#define LOGF_ENABLE
@@ -110,9 +111,80 @@ static snd_pcm_stream_t current_alsa_mode;  /* SND_PCM_STREAM_PLAYBACK / _CAPTUR
 #endif
 
 static const char *current_alsa_device;
-static void pcm_pump_locked(snd_pcm_t *handle);
-#if defined(HIBY_LINUX)
-#include "hiby/pcm-alsa-hiby-hooks.h"
+
+void pcm_alsa_pump_locked(snd_pcm_t *handle);
+
+#ifndef _WIN32
+__attribute__((weak)) void pcm_alsa_adjust_buffering(snd_pcm_sframes_t *period_size,
+                                                      snd_pcm_sframes_t *buffer_size,
+                                                      const char *device)
+{
+    /* Default: no adjustment */
+    (void)period_size;
+    (void)buffer_size;
+    (void)device;
+}
+
+__attribute__((weak)) snd_pcm_uframes_t pcm_alsa_start_threshold(snd_pcm_sframes_t buffer_size,
+                                                                   snd_pcm_sframes_t period_size,
+                                                                   const char *device)
+{
+    /* Default: start when buffer is half full */
+    (void)period_size;
+    (void)device;
+    return buffer_size / 2;
+}
+
+__attribute__((weak)) bool pcm_alsa_params_ready(snd_pcm_sframes_t period_size,
+                                                  snd_pcm_sframes_t buffer_size,
+                                                  sample_t *frames)
+{
+    /* Default: ready if all params are set */
+    return period_size > 0 && buffer_size > 0 && frames != NULL;
+}
+
+__attribute__((weak)) bool pcm_alsa_keep_device(snd_pcm_t *handle, const char *device,
+                                                 const char *current_device,
+                                                 snd_pcm_stream_t mode, snd_pcm_stream_t current_mode)
+{
+    /* Default: keep if same device (and mode, when recording). */
+    (void)handle;
+    (void)mode;
+    (void)current_mode;
+
+    if (device != current_device)
+        return false;
+#ifdef HAVE_RECORDING
+    if (current_mode != mode)
+        return false;
+#endif
+    return true;
+}
+
+__attribute__((weak)) void pcm_alsa_device_opened(snd_pcm_t *handle, const char *device,
+                                                   snd_pcm_stream_t mode, pthread_mutex_t *mtx)
+{
+    /* Default: no action */
+    (void)handle;
+    (void)device;
+    (void)mode;
+    (void)mtx;
+}
+
+__attribute__((weak)) void pcm_alsa_device_closing(snd_pcm_t *handle, const char *device)
+{
+    /* Default: no action */
+    (void)handle;
+    (void)device;
+}
+
+__attribute__((weak)) const char *pcm_alsa_open_fallback(const char *device, int err)
+{
+    /* Default: no fallback; let the caller treat the open failure as fatal. */
+    (void)device;
+    (void)err;
+    return NULL;
+}
 #endif
 
 void pcm_alsa_set_playback_device(const char *device)
@@ -152,9 +224,7 @@ static int set_hwparams(snd_pcm_t *handle, unsigned long sampr)
         period_size = MIX_FRAME_SAMPLES;
     }
 
-#if defined(HIBY_LINUX)
-    hiby_pcm_adjust_bt_buffering(&period_size, &buffer_size, hiby_pcm_bt_active());
-#endif
+    pcm_alsa_adjust_buffering(&period_size, &buffer_size, current_alsa_device);
 
     /* choose all parameters */
     err = snd_pcm_hw_params_any(handle, params);
@@ -218,11 +288,6 @@ static int set_hwparams(snd_pcm_t *handle, unsigned long sampr)
 
     if (frames) free(frames);
     frames = calloc(1, period_size * channels * sizeof(sample_t));
-#if defined(HIBY_LINUX)
-    hiby_pcm_poll_interval_us =
-        hiby_pcm_calc_poll_interval(real_sample_rate, period_size,
-                                    hiby_pcm_bt_active());
-#endif
 
     /* write the parameters to device */
     err = snd_pcm_hw_params(handle, params);
@@ -242,12 +307,6 @@ error:
 static int set_swparams(snd_pcm_t *handle)
 {
     int err;
-#if defined(HIBY_LINUX)
-    snd_pcm_uframes_t start_threshold =
-        hiby_pcm_start_threshold(buffer_size, period_size, hiby_pcm_bt_active());
-#else
-    snd_pcm_uframes_t start_threshold = buffer_size / 2;
-#endif
 
     snd_pcm_sw_params_t *swparams;
     snd_pcm_sw_params_malloc(&swparams);
@@ -259,7 +318,9 @@ static int set_swparams(snd_pcm_t *handle)
         logf("Unable to determine current swparams for playback: %s", snd_strerror(err));
         goto error;
     }
-    err = snd_pcm_sw_params_set_start_threshold(handle, swparams, start_threshold);
+    /* start the transfer when the buffer is half full */
+    err = snd_pcm_sw_params_set_start_threshold(handle, swparams,
+                                                  pcm_alsa_start_threshold(buffer_size, period_size, current_alsa_device));
     if (err < 0)
     {
         logf("Unable to set start threshold mode for playback: %s", snd_strerror(err));
@@ -399,19 +460,18 @@ static bool copy_frames(bool first)
     return true;
 }
 
-static void pcm_pump_locked(snd_pcm_t *handle)
+/* Pump audio frames to/from the ALSA device for one wakeup. The caller
+ * must already hold pcm_mtx. Used both by the async callback below and by
+ * the HiBy poll thread (target/hosted/hiby/pcm-alsa-hiby.c). */
+void pcm_alsa_pump_locked(snd_pcm_t *handle)
 {
     int err;
+    snd_pcm_state_t state;
 
     if (!handle)
         return;
 
-    snd_pcm_state_t state = snd_pcm_state(handle);
-
-#if defined(HIBY_LINUX)
-    if (state == SND_PCM_STATE_OPEN || !hiby_pcm_params_ready())
-        return;
-#endif
+    state = snd_pcm_state(handle);
 
     if (state == SND_PCM_STATE_XRUN)
     {
@@ -420,18 +480,28 @@ static void pcm_pump_locked(snd_pcm_t *handle)
         err = snd_pcm_recover(handle, -EPIPE, 0);
         if (err < 0) {
             logf("XRUN Recovery error: %s", snd_strerror(err));
-            goto abort;
+            return;
         }
     }
     else if (state == SND_PCM_STATE_DRAINING)
     {
         logf("draining...");
-        goto abort;
+        return;
     }
     else if (state == SND_PCM_STATE_SETUP)
     {
-        goto abort;
+        return;
     }
+    else if (state == SND_PCM_STATE_DISCONNECTED)
+    {
+        /* Hot-pluggable sink (e.g. Bluetooth) went away mid-stream. Do
+         * not touch the dead handle; the route layer will switch us back
+         * to local output. */
+        return;
+    }
+
+    if (state == SND_PCM_STATE_OPEN || !pcm_alsa_params_ready(period_size, buffer_size, frames))
+        return;
 
 #ifdef HAVE_RECORDING
     if (current_alsa_mode == SND_PCM_STREAM_PLAYBACK)
@@ -450,7 +520,7 @@ static void pcm_pump_locked(snd_pcm_t *handle)
                     err = snd_pcm_recover(handle, -EPIPE, 0);
                     if (err < 0) {
                        logf("XRUN Recovery error: %s", snd_strerror(err));
-                       goto abort;
+                       return;
                     }
                     goto retry;
                 }
@@ -480,7 +550,7 @@ static void pcm_pump_locked(snd_pcm_t *handle)
                 err = snd_pcm_recover(handle, -EPIPE, 0);
                 if (err < 0) {
                    logf("XRUN Recovery error: %s", snd_strerror(err));
-                   goto abort;
+                   return;
                 }
 		continue;  /* buffer contents trashed, no sense in trying to copy */
             }
@@ -509,26 +579,24 @@ static void pcm_pump_locked(snd_pcm_t *handle)
             /* Depending on the error we might be SOL */
         }
     }
-
-abort:
-    return;
 }
 
 static void async_callback(snd_async_handler_t *ahandler)
 {
-    snd_pcm_t *cb_handle;
+    snd_pcm_t *handle;
 
     if (!ahandler)
         return;
 
-    cb_handle = snd_async_handler_get_pcm(ahandler);
-    if (!cb_handle)
+    handle = snd_async_handler_get_pcm(ahandler);
+    if (!handle)
         return;
 
     if (pthread_mutex_trylock(&pcm_mtx) != 0)
         return;
 
-    pcm_pump_locked(cb_handle);
+    pcm_alsa_pump_locked(handle);
+
     pthread_mutex_unlock(&pcm_mtx);
 }
 
@@ -537,16 +605,15 @@ static void close_hwdev(void)
     logf("closedev (%p)", handle);
 
     if (handle) {
+        pcm_alsa_device_closing(handle, current_alsa_device);
         snd_pcm_drain(handle);
 #ifdef AUDIOHW_MUTE_ON_STOP
         audiohw_mute(true);
 #endif
-#if !defined(HIBY_LINUX)
         if (ahandler) {
             snd_async_del_handler(ahandler);
             ahandler = NULL;
         }
-#endif
         snd_pcm_close(handle);
 
         handle = NULL;
@@ -560,9 +627,6 @@ static void close_hwdev(void)
 
 static void alsadev_cleanup(void)
 {
-#if defined(HIBY_LINUX)
-    hiby_pcm_stop_poll_thread();
-#endif
     free(frames);
     frames = NULL;
     close_hwdev();
@@ -571,38 +635,49 @@ static void alsadev_cleanup(void)
 static void open_hwdev(const char *device, snd_pcm_stream_t mode)
 {
     int err;
-#if defined(HIBY_LINUX)
-    if (!device || !*device)
-        panicf("%s(): Invalid empty ALSA device", __func__);
-#endif
 
     logf("opendev %s (%p)", device, handle);
-#if defined(HIBY_LINUX)
-    if (hiby_pcm_keep_hwdev(device, mode))
-    {
-        return;
-    }
-#else
-    if (handle && device == current_alsa_device
+
+    if (handle && pcm_alsa_keep_device(handle, device, current_alsa_device, mode,
 #ifdef HAVE_RECORDING
-        && current_alsa_mode == mode
+                                        current_alsa_mode
+#else
+                                        0
 #endif
-        )
+        ))
     {
         return;
     }
-#endif
+
     /* Close old handle */
     close_hwdev();
 
-    if ((err = snd_pcm_open(&handle, device, mode, 0)) < 0)
+
+    /* Open the device. A hot-pluggable sink (e.g. a Bluetooth A2DP route)
+     * can disappear between routing and open, so on failure ask the
+     * platform for a fallback device and retry. pcm_alsa_open_fallback()
+     * returns NULL once there is nothing left to fall back to, at which
+     * point the failure is genuinely fatal. */
+    while ((err = snd_pcm_open(&handle, device, mode, 0)) < 0)
     {
-        panicf("%s(): Cannot open device %s: %s", __func__, device, snd_strerror(err));
+        const char *fallback = pcm_alsa_open_fallback(device, err);
+
+        if (!fallback || fallback == device)
+            panicf("%s(): Cannot open device %s: %s",
+                   __func__, device, snd_strerror(err));
+
+        logf("open %s failed (%s); falling back to %s",
+             device, snd_strerror(err), fallback);
+        device = fallback;
+        /* NOTE: deliberately do NOT overwrite the global playback_dev here.
+         * This fallback only prevents a panic for THIS open; the configured
+         * route (e.g. a Bluetooth sink that is briefly not openable while
+         * its transport settles) must remain the target so the next
+         * pcm_play_dma_start retries it instead of being silently and
+         * permanently dropped to the local DAC. */
     }
     last_sample_rate = 0;
-#if defined(HIBY_LINUX)
-    hiby_pcm_start_poll_thread();
-#else
+
     pthread_mutexattr_t attr;
     pthread_mutexattr_init(&attr);
     pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
@@ -622,21 +697,32 @@ static void open_hwdev(const char *device, snd_pcm_stream_t mode)
         panicf("Unable to install alternative signal stack: %s", strerror(err));
     }
 
+    /* Try to register the async (SIGIO) handler. Some ALSA backends -- the
+     * BlueALSA plugin in particular -- do not implement async handlers and
+     * return -ENOSYS ("Function not implemented"). That is NOT fatal here:
+     * the HiBy target pumps PCM from its own poll thread (started in
+     * pcm_alsa_device_opened), so the async handler is only a bonus path.
+     * Previously this panicked, but it only ever ran for the local DAC
+     * (which supports it); now that BT playback correctly opens the
+     * bluealsa device, panicking here would kill all BT audio. */
+    ahandler = NULL;
     err = snd_async_add_pcm_handler(&ahandler, handle, async_callback, NULL);
     if (err < 0)
     {
-        panicf("Unable to register async handler: %s", snd_strerror(err));
+        logf("async handler unavailable (%s); using poll thread", snd_strerror(err));
+        ahandler = NULL;
     }
-
-    /* only modify the stack the handler runs on */
-    sigaction(SIGIO, NULL, &sa);
-    sa.sa_flags |= SA_ONSTACK;
-    err = sigaction(SIGIO, &sa, NULL);
-    if (err < 0)
+    else
     {
-        panicf("Unable to install alternative signal stack: %s", strerror(err));
+        /* only modify the stack the handler runs on */
+        sigaction(SIGIO, NULL, &sa);
+        sa.sa_flags |= SA_ONSTACK;
+        err = sigaction(SIGIO, &sa, NULL);
+        if (err < 0)
+        {
+            panicf("Unable to install alternative signal stack: %s", strerror(err));
+        }
     }
-#endif
 
 #ifdef HAVE_RECORDING
     current_alsa_mode = mode;
@@ -644,6 +730,13 @@ static void open_hwdev(const char *device, snd_pcm_stream_t mode)
     (void)mode;
 #endif
     current_alsa_device = device;
+
+    /* Start the platform pump LAST: pcm_mtx, the signal stack and the
+     * async handler must all be fully initialised before the HiBy poll
+     * thread (which locks pcm_mtx and pumps the handle) can run. Starting
+     * it earlier raced a half-initialised mutex/device on every route
+     * switch and segfaulted. */
+    pcm_alsa_device_opened(handle, device, mode, &pcm_mtx);
 
     atexit(alsadev_cleanup);
 }
@@ -704,12 +797,14 @@ static void sink_set_freq(uint16_t freq)
 
 static void sink_dma_stop(void)
 {
+    if (!handle)
+        return; /* already closed (e.g. by a route change); nothing to do */
+
     logf("PCM DMA stop (%d)", snd_pcm_state(handle));
 
     int err = snd_pcm_drain(handle);
     if (err < 0)
-        if (err < 0)
-            logf("Drain failed: %s", snd_strerror(err));
+        logf("Drain failed: %s", snd_strerror(err));
 #ifdef AUDIOHW_MUTE_ON_STOP
     audiohw_mute(true);
 #endif
@@ -721,6 +816,41 @@ static void sink_dma_start(const void *addr, size_t size)
 
     pcm_data = addr;
     pcm_size = size;
+
+    /* Reopen if there is no open handle, or if the configured playback
+     * device no longer matches the open one. A route switch (e.g. to a
+     * Bluetooth sink) updates playback_dev and may close the handle,
+     * expecting the next start to reopen on the new device; the device is
+     * otherwise only opened in sink_dma_init(). Handling it here makes the
+     * switch take effect on the very next buffer (covers both "switched
+     * while playing" and "connected then pressed play" orderings) and
+     * avoids dereferencing a NULL handle below. */
+    if (!handle || !current_alsa_device || !playback_dev ||
+        strcmp(playback_dev, current_alsa_device) != 0)
+    {
+        unsigned long sampr;
+
+        open_hwdev(playback_dev, SND_PCM_STREAM_PLAYBACK);
+        if (!handle)
+        {
+            return;
+        }
+
+        /* A freshly opened handle is in SND_PCM_STATE_OPEN and has no hw/sw
+         * params, so it can never reach PREPARED/RUNNING on its own -> the
+         * state loop below would fall through to the default case and we'd
+         * get silence. The normal config path (sink_set_freq_nolock) only
+         * reconfigures when the sample rate *changes*, which it hasn't
+         * across a device switch, so it would skip this new handle. Apply
+         * hw/sw params here explicitly. open_hwdev() reset last_sample_rate
+         * to 0, so recover the active rate from real_sample_rate (falling
+         * back to the default freq). */
+        sampr = real_sample_rate ? real_sample_rate
+                                 : hw_freq_sampr[HW_FREQ_DEFAULT];
+        set_hwparams(handle, sampr);
+        set_swparams(handle);
+        last_sample_rate = sampr;
+    }
 
 #if !defined(AUDIOHW_MUTE_ON_STOP) && defined(AUDIOHW_MUTE_ON_SRATE_CHANGE)
     audiohw_mute(false);
@@ -772,7 +902,8 @@ static void sink_dma_start(const void *addr, size_t size)
                 }
 #else
                 /* Fill buffer with proper sample data */
-                while (snd_pcm_avail_update(handle) >= period_size)
+                snd_pcm_sframes_t avail;
+                while ((avail = snd_pcm_avail_update(handle)) >= period_size)
                 {
                     if (copy_frames(true))
                     {
@@ -827,7 +958,6 @@ struct pcm_sink builtin_pcm_sink = {
         .samprs       = hw_freq_sampr,
         .num_samprs   = HW_NUM_FREQ,
         .default_freq = HW_FREQ_DEFAULT,
-        .volume_type  = PCM_NATIVE_VOLUME_TYPE,
     },
     .ops = {
         .init     = sink_dma_init,
