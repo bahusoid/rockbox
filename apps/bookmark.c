@@ -1244,7 +1244,7 @@ static bool play_bookmark(const char* bookmark)
             }
         }
 
-        bool success = bookmark_play(global_temp_buffer, resume_info.resume_index,
+        bool success = bookmark_play(resume_file, resume_info.resume_index,
                              resume_info.resume_elapsed, resume_info.resume_offset,
                              resume_info.resume_seed, fnamebuf);
         if (success) /* verify we loaded the correct track */
