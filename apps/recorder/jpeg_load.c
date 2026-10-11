@@ -1119,7 +1119,15 @@ static int process_markers(struct jpeg* p_jpeg)
                     p_jpeg->dht_gen++;
                     int sum = 0;
                     i = c & 0x0F; /* table index */
-                    if (i > 1)
+                    if (p_jpeg->progressive && (c & 0xF0)
+                     && (i > 1))
+                    {   /* AC table: not decoded at 1/8 scale, skip it */
+                        for (j=0; j<16; j++)
+                            sum += e_getc(p_jpeg, -1);
+                        e_skip_bytes(p_jpeg, sum);
+                        marker_size -= 16 + sum;
+                    }
+                    else if (i > 1)
                     {
                         return (-5); /* Huffman table index out of range */
                     } else {
@@ -1134,9 +1142,6 @@ static int process_markers(struct jpeg* p_jpeg)
                             }
                             if(16 + sum > AC_LEN)
                                 return -10; /* longer than allowed */
-                            if(!huff_counts_ok(
-                                   p_jpeg->hufftable[i].huffmancodes_ac))
-                                return -12; /* not a prefix code */
 
                             for (; j < 16 + sum; j++)
                             {
@@ -1156,9 +1161,6 @@ static int process_markers(struct jpeg* p_jpeg)
                             }
                             if(16 + sum > DC_LEN)
                                 return -11; /* longer than allowed */
-                            if(!huff_counts_ok(
-                                   p_jpeg->hufftable[i].huffmancodes_dc))
-                                return -13; /* not a prefix code */
 
                             for (; j < 16 + sum; j++)
                             {
@@ -1238,27 +1240,37 @@ static int process_markers(struct jpeg* p_jpeg)
                 }
 
                 n = (marker_size-1-3)/2;
-                if (e_getc(p_jpeg, -1) != n || (n != 1 && n != 3)
+                if (e_getc(p_jpeg, -1) != n || n < 1 || n > p_jpeg->ncomp
                     /* baseline: one scan with all components; multi-scan
                        files and SOS before SOF are not supported */
-                    || n != p_jpeg->ncomp)
+                    || (!p_jpeg->progressive && n != p_jpeg->ncomp))
                 {
                     return (-7); /* Unsupported SOS component specification */
                 }
                 marker_size--;
+                j = -1; /* previous component: scans keep frame order */
                 for (i=0; i<n; i++)
                 {
-                    p_jpeg->scanheader[i].ID = e_getc(p_jpeg, -1);
-                    if (p_jpeg->scanheader[i].ID != p_jpeg->frameheader[i].ID)
+                    int id = e_getc(p_jpeg, -1);
+                    int ci = j + 1;
+                    while (ci < p_jpeg->ncomp
+                        && p_jpeg->frameheader[ci].ID != id)
+                        ci++;
+                    if (ci >= p_jpeg->ncomp
+                     || (!p_jpeg->progressive && ci != i))
                     {
                         return (-7); /* components out of frame order */
                     }
-                    p_jpeg->scanheader[i].DC_select = (c = e_getc(p_jpeg, -1))
+                    j = ci;
+                    //p_jpeg->scan_ci[i] = ci;
+                    p_jpeg->scanheader[ci].ID = id;
+                    p_jpeg->scanheader[ci].DC_select = (c = e_getc(p_jpeg, -1))
                         >> 4;
-                    p_jpeg->scanheader[i].AC_select = c & 0x0F;
+                    p_jpeg->scanheader[ci].AC_select = c & 0x0F;
                     marker_size -= 2;
-                    if (p_jpeg->scanheader[i].DC_select > 1
-                     || p_jpeg->scanheader[i].AC_select > 1)
+                    if (p_jpeg->scanheader[ci].DC_select > 1
+                     || (!p_jpeg->progressive
+                      && p_jpeg->scanheader[ci].AC_select > 1))
                     {
                         return (-5); /* Huffman table index out of range */
                     }
