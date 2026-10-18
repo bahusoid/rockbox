@@ -162,13 +162,15 @@ __attribute__((weak)) bool pcm_alsa_keep_device(snd_pcm_t *handle, const char *d
 }
 
 __attribute__((weak)) void pcm_alsa_device_opened(snd_pcm_t *handle, const char *device,
-                                                   snd_pcm_stream_t mode, pthread_mutex_t *mtx)
+                                                   snd_pcm_stream_t mode, pthread_mutex_t *mtx,
+                                                   bool async_active)
 {
     /* Default: no action */
     (void)handle;
     (void)device;
     (void)mode;
     (void)mtx;
+    (void)async_active;
 }
 
 __attribute__((weak)) void pcm_alsa_device_closing(snd_pcm_t *handle, const char *device)
@@ -176,6 +178,16 @@ __attribute__((weak)) void pcm_alsa_device_closing(snd_pcm_t *handle, const char
     /* Default: no action */
     (void)handle;
     (void)device;
+}
+
+__attribute__((weak)) void pcm_alsa_playback_started(void)
+{
+    /* Default: no action */
+}
+
+__attribute__((weak)) void pcm_alsa_playback_stopped(void)
+{
+    /* Default: no action */
 }
 
 __attribute__((weak)) const char *pcm_alsa_open_fallback(const char *device, int err)
@@ -627,7 +639,8 @@ static void close_hwdev(void)
 
 static void alsadev_cleanup(void)
 {
-    free(frames);
+    if (frames != NULL)
+        free(frames);
     frames = NULL;
     close_hwdev();
 }
@@ -701,7 +714,8 @@ static void open_hwdev(const char *device, snd_pcm_stream_t mode)
      * BlueALSA plugin in particular -- do not implement async handlers and
      * return -ENOSYS ("Function not implemented"). That is NOT fatal here:
      * the HiBy target pumps PCM from its own poll thread (started in
-     * pcm_alsa_device_opened), so the async handler is only a bonus path.
+     * pcm_alsa_device_opened) only when no async handler is registered, so
+     * without one (BlueALSA) the poll thread is the sole pump.
      * Previously this panicked, but it only ever ran for the local DAC
      * (which supports it); now that BT playback correctly opens the
      * bluealsa device, panicking here would kill all BT audio. */
@@ -736,7 +750,7 @@ static void open_hwdev(const char *device, snd_pcm_stream_t mode)
      * thread (which locks pcm_mtx and pumps the handle) can run. Starting
      * it earlier raced a half-initialised mutex/device on every route
      * switch and segfaulted. */
-    pcm_alsa_device_opened(handle, device, mode, &pcm_mtx);
+    pcm_alsa_device_opened(handle, device, mode, &pcm_mtx, ahandler != NULL);
 
     atexit(alsadev_cleanup);
 }
@@ -750,6 +764,45 @@ static void sink_dma_init(void)
     open_hwdev(playback_dev, SND_PCM_STREAM_PLAYBACK);
 
     return;
+}
+
+static void sink_dma_restart(void)
+{
+    /* Reopen if there is no open handle, or if the configured playback
+     * device no longer matches the open one. A route switch (e.g. to a
+     * Bluetooth sink) updates playback_dev and may close the handle,
+     * expecting the next start to reopen on the new device; the device is
+     * otherwise only opened in sink_dma_init(). Handling it here makes the
+     * switch take effect on the very next buffer (covers both "switched
+     * while playing" and "connected then pressed play" orderings) and
+     * avoids dereferencing a NULL handle below. */
+    if (!handle || !current_alsa_device || !playback_dev ||
+        strcmp(playback_dev, current_alsa_device) != 0)
+    {
+        logf("PCM DMA Restart");
+        unsigned long sampr;
+
+        open_hwdev(playback_dev, SND_PCM_STREAM_PLAYBACK);
+        if (!handle)
+        {
+            return;
+        }
+
+        /* A freshly opened handle is in SND_PCM_STATE_OPEN and has no hw/sw
+         * params, so it can never reach PREPARED/RUNNING on its own -> the
+         * state loop below would fall through to the default case and we'd
+         * get silence. The normal config path (sink_set_freq_nolock) only
+         * reconfigures when the sample rate *changes*, which it hasn't
+         * across a device switch, so it would skip this new handle. Apply
+         * hw/sw params here explicitly. open_hwdev() reset last_sample_rate
+         * to 0, so recover the active rate from real_sample_rate (falling
+         * back to the default freq). */
+        sampr = real_sample_rate ? real_sample_rate
+                                 : hw_freq_sampr[HW_FREQ_DEFAULT];
+        set_hwparams(handle, sampr);
+        set_swparams(handle);
+        last_sample_rate = sampr;
+    }
 }
 
 static void sink_lock(void)
@@ -797,6 +850,8 @@ static void sink_set_freq(uint16_t freq)
 
 static void sink_dma_stop(void)
 {
+    pcm_alsa_playback_stopped();
+
     if (!handle)
         return; /* already closed (e.g. by a route change); nothing to do */
 
@@ -855,6 +910,8 @@ static void sink_dma_start(const void *addr, size_t size)
 #if !defined(AUDIOHW_MUTE_ON_STOP) && defined(AUDIOHW_MUTE_ON_SRATE_CHANGE)
     audiohw_mute(false);
 #endif
+
+    pcm_alsa_playback_started();
 
     while (1)
     {
@@ -967,6 +1024,7 @@ struct pcm_sink builtin_pcm_sink = {
         .unlock   = sink_unlock,
         .play     = sink_dma_start,
         .stop     = sink_dma_stop,
+        .restart = sink_dma_restart,
     },
 };
 
@@ -1002,6 +1060,8 @@ void pcm_rec_dma_start(void *start, size_t size)
     pcm_size = size;
 
     if (!handle) return;
+
+    pcm_alsa_playback_started();
 
     while (1)
     {

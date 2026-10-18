@@ -37,12 +37,15 @@
 #include "kernel.h"
 #include "audio.h"
 #include "action.h"
+#include "audio_thread.h"
 #include "button-devinput.h"
 #include "menu.h"
 #include "misc.h"
 #include "splash.h"
 #include "gui/list.h"
 #include "pcm-alsa.h"
+#include "pcm-internal.h"
+#include "pcm_mixer.h"
 #include "yesno.h"
 #include "talk.h"
 
@@ -547,8 +550,9 @@ static bool bt_ctl_run(const char *arg1, const char *arg2, const char *success_s
     char cmd[256];
     snprintf(cmd, sizeof(cmd), "bluetoothctl %s %s | grep -q '%s'", arg1, arg2, success_str);
     int status = system(cmd);
-    if (status == 0)
+    if (status != -1 && WIFEXITED(status) && WEXITSTATUS(status) == 0) {
         return true;
+    }
     return false;
 }
 
@@ -691,9 +695,13 @@ static void bt_kick_audio_if_playing(void)
     int status = audio_status();
     if ((status & AUDIO_STATUS_PLAY) && !(status & AUDIO_STATUS_PAUSE))
     {
-        audio_pause();
-        sleep(HZ / 4);
-        audio_resume();
+        /* Route changes are asynchronous and the audio thread should not be
+         * paused/resumed around the sink swap; that can stall while the ALSA
+         * backend is still draining the old output. Restart the active sink
+         * directly so the next callback reopens the handle on the new device.
+         */
+        //pcm_play_stop_int();
+        audio_queue_send(Q_AUDIO_REMAKE_AUDIO_BUFFER, 0);
     }
 }
 
@@ -703,6 +711,7 @@ void bt_route_to_local(void)
     bt_active_codec[0] = '\0';
     hiby_pcm_set_bt_mac(NULL);
     pcm_alsa_switch_playback_device(bt_playback_dev);
+    //mixer_switch_sink(PCM_SINK_BUILTIN);
     bt_kick_audio_if_playing();
 }
 
@@ -735,6 +744,7 @@ static bool bt_route_to_bluetooth(const char *mac, const char* codec)
     if (rc == 0)
     {
         hiby_pcm_set_bt_mac(mac);
+        //mixer_switch_sink(PCM_SINK_HIBY_BT);
         bt_kick_audio_if_playing();
         return true;
     }
@@ -962,9 +972,11 @@ static bool bt_prepare_stack(bool suspended)
         return true;
 
     splash(0, ID2P(LANG_BT_SUSPENDED_RESUMING));
-    system("/usr/bin/bt_suspend && /usr/bin/bt_resume");
+    int result = system("/usr/bin/bt_suspend ; /usr/bin/bt_resume ; bluetoothctl power on | grep -q 'power on succeeded'");
     int fd = open(BOOT_SETTING_FILE, O_RDWR | O_CREAT | O_TRUNC);
     close(fd);
+    if (result != -1 && WIFEXITED(result) && WEXITSTATUS(result) == 0)
+        return true;
 
     return bt_enable();
 }
@@ -1328,7 +1340,7 @@ static void bt_show_status(void)
             }
             else if (t_info.selection > 0)
             {
-                button_remove_input_device(BT_REMOTE_INPUT_IDX);
+                //button_remove_input_device(BT_REMOTE_INPUT_IDX);
                 bt_route_to_local();
                 if (suspend)
                 {

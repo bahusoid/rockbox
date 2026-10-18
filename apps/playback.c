@@ -3088,7 +3088,11 @@ static void audio_start_playback(const struct audio_resume_info *resume_info,
          * not be performed.
          */
         if ((flags & AUDIO_START_RESTART) || old_status == PLAY_PAUSED)
+        {
             pcmbuf_play_stop();
+            /* Stop PCM */
+            pcm_play_stop();
+        }
 
         if (flags & AUDIO_START_RESTART)
         {

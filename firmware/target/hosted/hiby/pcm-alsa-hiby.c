@@ -25,6 +25,14 @@ static bool hiby_pcm_poll_thread_running = false;
 static bool hiby_pcm_mutex_initialized = false;
 static unsigned int hiby_pcm_poll_interval_us = 10000;
 
+/* Playback state the poll thread sleeps on. The thread pumps only while
+ * hiby_pcm_playing is set AND no async handler is registered (the SIGIO
+ * handler drives pumping in that case). Otherwise it blocks on the condvar. */
+static pthread_mutex_t hiby_pcm_state_mtx = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t hiby_pcm_state_cond = PTHREAD_COND_INITIALIZER;
+static bool hiby_pcm_playing = false;
+static bool hiby_pcm_async_active = false;
+
 static snd_pcm_t *hiby_poll_handle = NULL;
 static pthread_mutex_t *hiby_poll_mtx = NULL;
 
@@ -164,18 +172,31 @@ static void hiby_pcm_mutex_init_once(pthread_mutex_t *mtx)
     hiby_pcm_mutex_initialized = true;
 }
 
-/* Pump the PCM on a fixed interval. A poll-descriptor-driven variant was
- * tried (wake on snd_pcm_poll_descriptors() readiness) but broke playback on
- * device, so we keep this simple, proven fixed-interval sleep+pump. BlueALSA
- * does not implement ALSA async (SIGIO) handlers, so a poll thread is the
- * mechanism. All handle access is under hiby_poll_mtx, via trylock so the
- * thread stays responsive to stop/route-switch. */
+/* Pump the PCM on a fixed interval while playing. The thread sleeps on
+ * hiby_pcm_state_cond whenever it is not playing or an async handler is
+ * registered, so it never wakes periodically in those states. A
+ * poll-descriptor-driven variant was tried (wake on snd_pcm_poll_descriptors()
+ * readiness) but broke playback on device, so we keep this simple, proven
+ * fixed-interval sleep+pump. All handle access is under hiby_poll_mtx, via
+ * trylock so the thread stays responsive to stop/route-switch. */
 static void *hiby_pcm_poll_thread_fn(void *arg)
 {
     (void)arg;
 
-    while (!hiby_pcm_poll_thread_stop)
+    for (;;)
     {
+        bool run;
+
+        pthread_mutex_lock(&hiby_pcm_state_mtx);
+        while (!(hiby_pcm_playing && !hiby_pcm_async_active) &&
+               !hiby_pcm_poll_thread_stop)
+            pthread_cond_wait(&hiby_pcm_state_cond, &hiby_pcm_state_mtx);
+        run = !hiby_pcm_poll_thread_stop;
+        pthread_mutex_unlock(&hiby_pcm_state_mtx);
+
+        if (!run)
+            break;
+
         if (hiby_poll_handle && hiby_poll_mtx &&
             pthread_mutex_trylock(hiby_poll_mtx) == 0)
         {
@@ -199,7 +220,10 @@ static void hiby_pcm_start_poll_thread(snd_pcm_t *handle, pthread_mutex_t *mtx)
 
     hiby_poll_handle = handle;
     hiby_poll_mtx = mtx;
+
+    pthread_mutex_lock(&hiby_pcm_state_mtx);
     hiby_pcm_poll_thread_stop = false;
+    pthread_mutex_unlock(&hiby_pcm_state_mtx);
 
     err = pthread_create(&hiby_pcm_poll_thread, NULL, hiby_pcm_poll_thread_fn, NULL);
     if (err == 0)
@@ -213,7 +237,12 @@ static void hiby_pcm_stop_poll_thread(void)
     if (!hiby_pcm_poll_thread_running)
         return;
 
+    pthread_mutex_lock(&hiby_pcm_state_mtx);
     hiby_pcm_poll_thread_stop = true;
+    hiby_pcm_playing = false;
+    pthread_cond_broadcast(&hiby_pcm_state_cond);
+    pthread_mutex_unlock(&hiby_pcm_state_mtx);
+
     pthread_join(hiby_pcm_poll_thread, NULL);
     hiby_pcm_poll_thread_running = false;
     hiby_poll_handle = NULL;
@@ -222,12 +251,20 @@ static void hiby_pcm_stop_poll_thread(void)
 
 /* Device lifecycle hooks */
 void pcm_alsa_device_opened(snd_pcm_t *handle, const char *device,
-                            snd_pcm_stream_t mode, pthread_mutex_t *mtx)
+                            snd_pcm_stream_t mode, pthread_mutex_t *mtx,
+                            bool async_active)
 {
     (void)device;
     (void)mode;
 
-    /* Use poll thread instead of async handler for all devices */
+    /* With an async handler registered, SIGIO drives pumping and the poll
+     * thread stays asleep. Without one (e.g. BlueALSA), the poll thread
+     * pumps during playback. */
+    pthread_mutex_lock(&hiby_pcm_state_mtx);
+    hiby_pcm_async_active = async_active;
+    pthread_cond_broadcast(&hiby_pcm_state_cond);
+    pthread_mutex_unlock(&hiby_pcm_state_mtx);
+
     hiby_pcm_start_poll_thread(handle, mtx);
 }
 
@@ -237,6 +274,23 @@ void pcm_alsa_device_closing(snd_pcm_t *handle, const char *device)
     (void)device;
 
     hiby_pcm_stop_poll_thread();
+}
+
+/* Playback hooks from pcm-alsa.c. Wake the poll thread when playback starts
+ * and let it sleep again when playback stops. */
+void pcm_alsa_playback_started(void)
+{
+    pthread_mutex_lock(&hiby_pcm_state_mtx);
+    hiby_pcm_playing = true;
+    pthread_cond_signal(&hiby_pcm_state_cond);
+    pthread_mutex_unlock(&hiby_pcm_state_mtx);
+}
+
+void pcm_alsa_playback_stopped(void)
+{
+    pthread_mutex_lock(&hiby_pcm_state_mtx);
+    hiby_pcm_playing = false;
+    pthread_mutex_unlock(&hiby_pcm_state_mtx);
 }
 
 /* ===== Device Switching API ===== */
