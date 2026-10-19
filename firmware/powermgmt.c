@@ -808,7 +808,7 @@ static void power_thread(void)
     
 #if defined(HAVE_HOSTED_NETLINK_MONITOR)
     //Power input status needs some time
-    sleep((HZ/2));
+    sleep((4*HZ));
 #endif
 
     next_power_hist = current_tick + HZ*60;
