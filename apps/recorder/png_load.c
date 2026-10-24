@@ -778,8 +778,9 @@ int read_png_fd(int fd, int flags,
                  struct bitmap *bm,
                  int maxsize,
                  int format,
-                 const struct custom_format *cformat,
-                 bool (*cb_progress)(int current, int total))
+                 const struct custom_format *cformat
+                 //, bool (*cb_progress)(int current, int total)
+                 )
 {
     return png_decode(fd, flags, bm, maxsize, format);
 }
