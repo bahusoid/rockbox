@@ -21,8 +21,9 @@ int read_png_fd(int fd, int flags,
                  struct bitmap *bm,
                  int maxsize,
                  int format,
-                 const struct custom_format *cformat,
-                 bool (*cb_progress)(int current, int total));
+                 const struct custom_format *cformat
+                 //, bool (*cb_progress)(int current, int total)
+                 );
 
 /* The same, for art embedded in a tag: pos and size bound it. */
 int clip_png_fd(int fd, int pos, int size, struct bitmap *bm, int maxsize,

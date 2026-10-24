@@ -30,6 +30,7 @@
 #include "metadata.h"
 #include "bmp.h"
 #ifdef HAVE_ALBUMART
+#include "strcasecmp.h"
 #include "albumart.h"
 #ifdef HAVE_PNG
 #include "png_load.h"
@@ -879,7 +880,9 @@ static int load_image(int fd, const char *path,
         rc = clip_png_fd(fd, aa->type, aa->size, bmp, (int)max_size, format);
     }
     else if (ext != NULL && !strcasecmp(ext, ".png"))
-        rc = read_png_fd(fd, 0, bmp, (int)max_size, format,NULL, NULL);
+        rc = read_png_fd(fd, 0, bmp, (int)max_size, format,NULL
+            //, NULL
+            );
     else
 #endif
 #ifdef HAVE_JPEG
