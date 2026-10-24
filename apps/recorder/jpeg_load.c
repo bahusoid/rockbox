@@ -69,6 +69,8 @@ typedef uint8_t jpeg_pix_t;
 struct prog_scan
 {
     long pos;                   /* next entropy-coded byte in the file */
+    long packet_remaining;
+    long buf_index;
     unsigned long bitbuf;
     int bitbuf_bits;
     int marker_val;
@@ -1931,6 +1933,29 @@ static bool jpeg_seek(struct jpeg *p_jpeg, long pos)
 }
 #endif
 
+static void prog_seek_prev_buffer(struct jpeg *p_jpeg, int number)
+{
+#ifndef JPEG_FROM_MEM
+    struct ogg_file* f = p_jpeg->custom_param;
+    int add = JPEG_READ_BUF_SIZE*2;
+    if (f != NULL)
+        f->packet_remaining += add;
+    int buf_index = p_jpeg->buf_index;
+    int pos = lseek(p_jpeg->fd, -add, SEEK_CUR);
+    p_jpeg->buf_index = p_jpeg->buf_left = 0;
+    jpeg_getc(p_jpeg);
+    skip_bytes((struct file_buffer*)p_jpeg, p_jpeg->buf_left - (number - buf_index));
+    //jpeg_seek(p_jpeg, p_jpeg->buf_left - (number - buf_index));
+    /*while (p_jpeg->buf_left > 0)
+    {
+        char* i1 = jpeg_getc(p_jpeg);
+        int i1_d = *i1;
+        (void)i1_d;
+    }*/
+#endif
+    //jpeg_tell(p_jpeg);
+}
+
 /* Skip a scan's entropy-coded data, leaving the marker after it to be read
  * next. 1 at a marker, 0 at the end of the data, -1 on a failed seek. */
 static int prog_skip_scan(struct jpeg *p_jpeg)
@@ -1953,6 +1978,8 @@ static int prog_skip_scan(struct jpeg *p_jpeg)
         {
             jpeg_putc(p_jpeg);
             jpeg_putc(p_jpeg);
+            struct ogg_file* f = p_jpeg->custom_param;
+            
             return 1;
         }
 #else
@@ -1960,9 +1987,39 @@ static int prog_skip_scan(struct jpeg *p_jpeg)
         jpeg_putc(p_jpeg);
         return 1;
 #endif
-        return jpeg_seek(p_jpeg, jpeg_tell(p_jpeg) - 2) ? 1 : -1;
+/*        int result = jpeg_seek(p_jpeg, jpeg_tell(p_jpeg) - 2) 
+        ? 1 
+        : -1;
+#ifndef JPEG_FROM_MEM
+        int pos = lseek(p_jpeg->fd, 0, SEEK_CUR);
+        int i1 = *jpeg_getc(p_jpeg);
+        int i2 = *jpeg_getc(p_jpeg);
+#endif
+        jpeg_putc(p_jpeg);
+        jpeg_putc(p_jpeg);
+*/
+        prog_seek_prev_buffer(p_jpeg, 2);
+        return 1;
     }
     return 0;
+}
+
+
+static void prog_save(struct jpeg *p_jpeg, struct prog_scan *sc)
+{
+#ifndef JPEG_FROM_MEM
+    struct ogg_file* f = p_jpeg->custom_param;
+    int add = 0;
+    if (p_jpeg->buf_left)
+    {
+        add = JPEG_READ_BUF_SIZE;
+    }
+    if (f != NULL)
+        sc->packet_remaining = f->packet_remaining + add;
+    sc->pos = lseek(p_jpeg->fd, 0, SEEK_CUR) - add;
+    sc->buf_index = p_jpeg->buf_left > 0 ?  p_jpeg->buf_index : 0;
+#endif
+    //jpeg_tell(p_jpeg);
 }
 
 /* Index every scan, starting from the one process_markers() has just read
@@ -2047,7 +2104,8 @@ static int prog_index(struct jpeg *p_jpeg, char *top, char *floor)
         memcpy(sc->ac_tbl, cur_ac, sizeof(cur_ac));
         sc->restart_interval = p_jpeg->restart_interval;
         sc->restart = p_jpeg->restart_interval;
-        sc->pos = jpeg_tell(p_jpeg);
+        //sc->pos = jpeg_tell(p_jpeg);
+        prog_save(p_jpeg, sc);
 
         i = prog_skip_scan(p_jpeg);
         if (i < 0)
@@ -2067,11 +2125,6 @@ static bool prog_supported(struct jpeg *p_jpeg)
 {
     int c;
 
-#ifndef JPEG_FROM_MEM
-    if (p_jpeg->read_buf == (void*)read_buf_id3_unsync
-     || p_jpeg->read_buf == (void*)read_buf_vorbis_base64)
-        return false;
-#endif
     for (c = 0; c < p_jpeg->ncomp; c++)
         if ((c || p_jpeg->ncomp == 1)
             && (p_jpeg->frameheader[c].horizontal_sampling != 1
@@ -2172,9 +2225,26 @@ static void prog_resume(struct jpeg *p_jpeg, struct prog_scan *sc)
 {
     struct prog *pr = &p_jpeg->prog;
     int i, j;
-
-    if (jpeg_tell(p_jpeg) != sc->pos && !jpeg_seek(p_jpeg, sc->pos))
-        p_jpeg->len = 0;    /* read zeros rather than another scan's data */
+    //if (jpeg_tell(p_jpeg) != sc->pos)
+    {
+#ifndef JPEG_FROM_MEM
+        struct ogg_file* f = p_jpeg->custom_param;
+        if (f != NULL)
+        {
+            f->packet_remaining = sc->packet_remaining;
+            f->packet_ended = false;
+        }
+        jpeg_seek(p_jpeg, sc->pos);
+        skip_bytes((struct file_buffer*)p_jpeg, sc->buf_index);
+#endif
+    }
+    // else
+    // {
+    //     int bytes = sc->buf_index;
+    //     (void)bytes;
+    // }
+//    if (jpeg_tell(p_jpeg) != sc->pos && !jpeg_seek(p_jpeg, sc->pos))
+//        p_jpeg->len = 0;    /* read zeros rather than another scan's data */
     p_jpeg->bitbuf = sc->bitbuf;
     p_jpeg->bitbuf_bits = sc->bitbuf_bits;
     p_jpeg->marker_val = sc->marker_val;
@@ -2208,7 +2278,8 @@ static void prog_resume(struct jpeg *p_jpeg, struct prog_scan *sc)
 
 static void prog_suspend(struct jpeg *p_jpeg, struct prog_scan *sc)
 {
-    sc->pos = jpeg_tell(p_jpeg);
+
+    prog_save(p_jpeg, sc);
     sc->bitbuf = p_jpeg->bitbuf;
     sc->bitbuf_bits = p_jpeg->bitbuf_bits;
     sc->marker_val = p_jpeg->marker_val;
@@ -3071,7 +3142,7 @@ const size_t JPEG_DECODE_OVERHEAD =
     /* A progressive image's coefficient stripe and scan index: enough for
      * any source width to decode at full quality into a target up to 320
      * pixels wide. With less, it decodes at a smaller scale and resizes up. */
-    + (100 * 1024)
+    + (62 * 1024)
 #ifndef JPEG_FROM_MEM
     /* Unless the struct jpeg is defined statically, we need to allocate
      * it in the bitmap buffer as well */
