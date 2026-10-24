@@ -99,7 +99,6 @@ static int lastdata = 0;
 static int button_read(int *data);
 #ifdef HAVE_HOSTED_NETLINK_MONITOR
 void init_netlink_monitor(void);
-void drain_netlink_events(void);
 long get_last_devices_event(void);
 
 void init_inotify_monitor(void);
@@ -155,7 +154,7 @@ static int lo_detect_callback(struct timeout *tmo)
 static void check_audio_peripheral_state(void)
 {
 #ifdef HAVE_HOSTED_NETLINK_MONITOR
-     drain_netlink_events();
+     /* netlink uevents are drained by netlink-monitor thread */
      //drain_inotify_events();
 #endif
 
