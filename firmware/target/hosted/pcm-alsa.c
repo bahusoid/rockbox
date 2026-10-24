@@ -612,13 +612,23 @@ static void async_callback(snd_async_handler_t *ahandler)
     pthread_mutex_unlock(&pcm_mtx);
 }
 
+/* Stop the stream without waiting. Draining a handle whose device has
+ * already disappeared can block or fault inside the ALSA plugin. */
+static void pcm_alsa_flush_handle(snd_pcm_t *h)
+{
+    if (snd_pcm_state(h) == SND_PCM_STATE_DISCONNECTED)
+        snd_pcm_drop(h);
+    else
+        snd_pcm_drain(h);
+}
+
 static void close_hwdev(void)
 {
     logf("closedev (%p)", handle);
 
     if (handle) {
         pcm_alsa_device_closing(handle, current_alsa_device);
-        snd_pcm_drain(handle);
+        pcm_alsa_flush_handle(handle);
 #ifdef AUDIOHW_MUTE_ON_STOP
         audiohw_mute(true);
 #endif
@@ -857,9 +867,7 @@ static void sink_dma_stop(void)
 
     logf("PCM DMA stop (%d)", snd_pcm_state(handle));
 
-    int err = snd_pcm_drain(handle);
-    if (err < 0)
-        logf("Drain failed: %s", snd_strerror(err));
+    pcm_alsa_flush_handle(handle);
 #ifdef AUDIOHW_MUTE_ON_STOP
     audiohw_mute(true);
 #endif
@@ -930,7 +938,12 @@ static void sink_dma_start(const void *addr, size_t size)
                 logf("Trying to recover from underrun");
                 int err = snd_pcm_recover(handle, -EPIPE, 0);
                 if (err < 0)
+                {
+                    /* Device gone or unrecoverable: give up instead of
+                     * spinning forever on a dead XRUN state. */
                     logf("Recovery failed: %s", snd_strerror(err));
+                    return;
+                }
                 continue;
             }
             case SND_PCM_STATE_SETUP:
