@@ -62,6 +62,8 @@
 #include "x1600.h"
 #elif CONFIG_CPU == STM32H743
 #include "stm32h743.h"
+#elif CONFIG_CPU == SL6801
+#include "sl6801.h"
 #elif CONFIG_CPU == ATJ213X
 #include "atj213x.h"
 #endif

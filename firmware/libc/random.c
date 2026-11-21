@@ -24,6 +24,25 @@ IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE. */
 #include <limits.h>
 #include <stdint.h>
 
+#if MEMORYSIZE < 2
+/* Sub-2 MB targets: xorshift32, 4 bytes of state instead of MT19937's
+   2.5 KB. Plenty for shuffle and games. */
+static unsigned long xs = 2463534242UL;
+
+void srand(unsigned int seed)
+{
+	xs = seed ? seed : 2463534242UL;
+}
+
+int rand(void)
+{
+	xs ^= xs << 13;
+	xs ^= xs >> 17;
+	xs ^= xs << 5;
+	return ((unsigned int)xs) >> 1;
+}
+#else
+
 /* This is xoroshiro64** 1.0, our 32-bit all-purpose, rock-solid,
    small-state generator. It is extremely fast and it passes all tests we
    are aware of, but its state space is not large enough for any parallel
@@ -84,3 +103,4 @@ int rand(void) {
 
 	return result & INT_MAX;
 }
+#endif /* MEMORYSIZE */
