@@ -287,6 +287,14 @@
 #define BTN_FIRE        BUTTON_A
 #define BTN_PAUSE       BUTTON_POWER
 
+#elif CONFIG_KEYPAD == YP3_PAD
+#define BTN_UP          BUTTON_UP
+#define BTN_DOWN        BUTTON_DOWN
+#define BTN_LEFT        BUTTON_LEFT
+#define BTN_RIGHT       BUTTON_RIGHT
+#define BTN_FIRE        BUTTON_SELECT
+#define BTN_PAUSE       (BUTTON_SELECT | BUTTON_DOWN)
+
 #elif CONFIG_KEYPAD == PSP_PAD
 #define BTN_UP          BUTTON_UP
 #define BTN_DOWN        BUTTON_DOWN

@@ -319,6 +319,17 @@
 #define ZX_SELECT       BUTTON_A
 #define ZX_MENU         BUTTON_POWER
 
+#elif CONFIG_KEYPAD == YP3_PAD
+
+/* Input is polled with button_status(): the menu is a chord */
+#define ZX_UP           BUTTON_UP
+#define ZX_DOWN         BUTTON_DOWN
+#define ZX_LEFT         BUTTON_LEFT
+#define ZX_RIGHT        BUTTON_RIGHT
+#define ZX_SELECT       BUTTON_SELECT
+#define ZX_MENU         (BUTTON_SELECT | BUTTON_DOWN)
+#define ZX_MENU_CHORD
+
 #elif CONFIG_KEYPAD == PSP_PAD
 
 #define ZX_UP           BUTTON_UP
