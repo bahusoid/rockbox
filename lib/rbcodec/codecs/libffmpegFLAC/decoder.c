@@ -743,6 +743,7 @@ static int decode_frame(FLACContext *s, int variable_blocksize,
 static NO_INLINE int flac_downmix(FLACContext *s);
 static int flac_downmix(FLACContext *s)
 {
+#if MAX_CHANNELS > 2
     int32_t *FL, *FR, *FC, *SB, *RL, *RR, *RC, *SL, *SR;
     int32_t *outL = s->decoded[0];
     int32_t *outR = s->decoded[1];
@@ -756,9 +757,11 @@ static int flac_downmix(FLACContext *s)
         bps = 24;
     }
     scale = FLAC_OUTPUT_DEPTH - bps;
+#endif
 
     switch(s->channels)
     {
+#if MAX_CHANNELS > 2
         case 3: /* 3.0 channel order: FL FR FC */
             FL = s->decoded[0];
             FR = s->decoded[1];
@@ -868,6 +871,7 @@ static int flac_downmix(FLACContext *s)
                 FL++; FR++; FC++; RL++; RR++; SL++; SR++;
             }
             break;
+#endif
         default: /* 1.0 and 2.0 do not need downmix, other formats unknown. */
             return -501;
             break;

@@ -35,7 +35,11 @@ static int32_t decoded1[MAX_BLOCKSIZE] IBSS_ATTR_FLAC;
 static int32_t decoded2[MAX_BLOCKSIZE] IBSS_ATTR_FLAC;
 #endif
 
+#if MEMORYSIZE < 2
+#define MAX_SUPPORTED_SEEKTABLE_SIZE 1000 /* 12 KB; later points are dropped */
+#else
 #define MAX_SUPPORTED_SEEKTABLE_SIZE 5000
+#endif
 
 /* Notes about seeking:
 
