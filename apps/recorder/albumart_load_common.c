@@ -33,7 +33,9 @@
 #include "plugin.h"
 #include "debug.h"
 #include "jpeg_load.h"
+#ifdef HAVE_ALBUMART
 #include "metadata_common.h"
+#endif
 
 /* 
  * 1. Define the common fields in a macro.
@@ -56,6 +58,7 @@ struct file_buffer {
     FILE_BUFFER_FIELDS
 };
 
+#ifdef HAVE_ALBUMART
 int read_buf_id3_unsync(struct file_buffer* p_jpeg, size_t count)
 {
     count = read(p_jpeg->fd, p_jpeg->buf, count);
@@ -72,6 +75,7 @@ int read_buf_vorbis_base64(struct file_buffer* p_jpeg, size_t count)
 
     return base64_decode(buf, count, buf);
 }
+#endif
 
 static inline void fill_buf(struct file_buffer* p_jpeg)
 {
