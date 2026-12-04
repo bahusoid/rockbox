@@ -40,6 +40,7 @@ struct pcm_sink_ops {
     void (*postinit)(void);
     void (*set_freq)(uint16_t freq);
     void (*lock)(void);
+    void (*restart)(void);
     void (*unlock)(void);
     void (*play)(const void* addr, size_t size);
     void (*stop)(void);

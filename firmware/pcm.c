@@ -366,6 +366,37 @@ bool pcm_switch_sink(enum pcm_sink_ids sink)
     return true;
 }
 
+bool pcm_restart_sink(void)
+{
+    bool restarted = false;
+
+    pcm_play_lock();
+
+    if (pcm_playing)
+    {
+        /* Force the current sink to recreate its ALSA handle with the newly
+         * selected route. This is used on BT route switches where the device
+         * string changes while the same sink stays active.
+         */
+        sinks[cur_sink]->ops.stop();
+
+        const void *start = NULL;
+        size_t size = 0;
+        if (pcm_get_more_int(&start, &size))
+        {
+            pcm_play_dma_start_int(start, size);
+            restarted = true;
+        }
+        else
+        {
+            pcm_play_stop_int();
+        }
+    }
+
+    pcm_play_unlock();
+    return restarted;
+}
+
 void pcm_play_data(pcm_play_callback_type get_more,
                    pcm_status_callback_type status_cb,
                    const void *start, size_t size)
