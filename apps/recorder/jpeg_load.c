@@ -2888,8 +2888,10 @@ int clip_jpeg_fd(int fd, int flags,
  // we need 92 bytes for format probing, reuse some available space
     unsigned char* buf_format = (unsigned char*) p_jpeg->quanttable;
 
+#ifdef HAVE_ALBUMART
     if (flags & AA_FLAG_VORBIS_BASE64)
         ogg = alloca(sizeof(*ogg));
+#endif
     init_file_buffer((struct file_buffer*)p_jpeg, fd, flags, buf_format, ogg);
     p_jpeg->prog.end_pos = lseek(p_jpeg->fd, 0, SEEK_CUR) + p_jpeg->len;
 #endif

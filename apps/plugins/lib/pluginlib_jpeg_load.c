@@ -24,4 +24,6 @@
 #include "wrappers.h"
 
 #define ffilesize rb->ffilesize
+#include "../../recorder/albumart_load_common.c"
 #include "../../recorder/jpeg_load.c"
+
