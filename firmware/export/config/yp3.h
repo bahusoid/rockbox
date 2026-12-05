@@ -45,6 +45,7 @@
  * a plain key (button_set_power_hold()), and the main menu offers Shut
  * down instead. */
 #define HAVE_SELECT_POWER_KEY
+#define HAVE_HOTKEY
 #define CONFIG_LCD LCD_YP3
 #define LCD_WIDTH 128
 #define LCD_HEIGHT 160
