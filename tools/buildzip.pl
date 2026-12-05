@@ -802,5 +802,9 @@ elsif($exe eq "librockbox.so") {
     # android, exclude the binary
     $exe="";
 }
+elsif($target eq "-DYP3_SL6801" && $exe eq "rockbox.yp3") {
+    # This image is written to flash, not loaded from the card with ROLO.
+    $exe="";
+}
 
 runone($exe, $incfonts);

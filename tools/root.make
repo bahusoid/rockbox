@@ -8,6 +8,9 @@
 
 include $(TOOLSDIR)/functions.make
 
+CONFIG_MODEL ?= $(MODELNAME)
+CONFIGFILE := $(FIRMDIR)/export/config/$(CONFIG_MODEL).h
+
 DEFINES = -DROCKBOX -DMEMORYSIZE=$(MEMORYSIZE) $(TARGET) \
 	-DTARGET_ID=$(TARGET_ID) -DTARGET_NAME=\"$(MODELNAME)\" $(BUILDDATE) \
 	$(EXTRA_DEFINES) # <-- -DSIMULATOR or not
@@ -283,7 +286,6 @@ OBJ += $(LANG_O)
 ifndef APP_TYPE
 
 ## target build
-CONFIGFILE := $(FIRMDIR)/export/config/$(MODELNAME).h
 ifeq ($(wildcard $(FIRMDIR)/target/$(CPU)/$(MANUFACTURER)/app.lds),)
 RAMLDS := $(FIRMDIR)/target/$(CPU)/app.lds
 else
@@ -325,8 +327,12 @@ $(BUILDDIR)/rockbox.bin : $(BUILDDIR)/rockbox.elf
 $(BUILDDIR)/rombox.bin : $(BUILDDIR)/rombox.elf
 	$(call PRINTS,OC $(@F))$(call objcopy,$<,$@)
 
+ifeq ($(TARGET),-DYP3_SL6801)
+include $(TOOLSDIR)/yp3/yp3.make
+else
 $(BUILDDIR)/$(BINARY) : $(BUILDDIR)/rockbox.bin $(FLASHFILE) $(MKFIRMWARE_TOOL)
 	$(call PRINTS,SCRAMBLE $(notdir $@)) $(MKFIRMWARE) $< $@
+endif
 
 $(MAXOUTFILE):
 	$(call PRINTS,Creating $(@F))
@@ -463,9 +469,14 @@ ifneq (,$(findstring sdl,$(APP_TYPE)))
 simext1:
 	$(SILENT)mkdir -p $@
 
+ifeq ($(TARGET):$(APP_TYPE),-DYP3_SL6801:)
+bininstall:
+	@echo "YP3 firmware must be flashed; use 'make yp3-package'." >&2; exit 1
+else
 bininstall: $(BUILDDIR)/$(BINARY)
 	@echo "Installing your rockbox binary in your '$(RBPREFIX)' dir"
 	$(SILENT)cp $(BINARY) "$(RBPREFIX)/.rockbox/"
+endif
 
 install: simext1
 	@echo "Installing your build in your '$(RBPREFIX)' dir"
@@ -516,6 +527,9 @@ help:
 	@echo "fullinstall    - installs your build (like install, but with fonts)"
 	@echo "symlinkinstall - like fullinstall, but with links instead of copying files. (Good for developing on simulator)"
 	@echo "reconf         - rerun configure with the same selection"
+ifdef YP3_PACKAGE_HELP
+	@echo "$(YP3_PACKAGE_HELP)"
+endif
 
 ### general compile rules:
 

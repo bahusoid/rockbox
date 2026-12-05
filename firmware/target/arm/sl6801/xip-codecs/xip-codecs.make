@@ -8,13 +8,14 @@
 # XIP codecs (HAVE_XIP_CODECS): decoders linked to run from flash, built
 # into $(CODECDIR)/xip/: <codec>.flash and codecs.flash, the image of the
 # codec flash area with every shipped codec in its slot and a directory of
-# them at its end (yp3.py writes it with the core; the loader needs no file
-# on the card). Each codec's decoder library is rebuilt with CODEC_XIP,
-# which turns on ICODE_ATTR & co. so upstream's IRAM selections land in the
-# arena; assembly objects are the normal ones.
+# them at its end (tools/yp3/mkpkg.py writes it with the core; the loader
+# needs no file on the card). Each codec's decoder library is rebuilt with
+# CODEC_XIP, which turns on ICODE_ATTR & co. so upstream's IRAM selections
+# land in the arena; assembly objects are the normal ones.
 
 XIPCODEC_DIR := $(FIRMDIR)/target/arm/sl6801/xip-codecs
 XIPCODECDIR := $(CODECDIR)/xip
+XIPCODEC_TOOL := $(TOOLSDIR)/yp3/xip-codec.py
 
 # codec: flash slot (offset from XIP_CODEC_AREA_START, size), the decoder
 # library rebuilt for XIP (its make variable prefix), other libraries
@@ -96,10 +97,10 @@ $(XIPCODECDIR)/%.elf: $(XIPCODECDIR)/%.o $(CODEC_CRT0) $(XIPCODECDIR)/%.link $(C
 		-lgcc -T$(XIPCODECDIR)/$*.link -Wl,--gc-sections \
 		-Wl,$(LDMAP_OPT),$(XIPCODECDIR)/$*.map $(GLOBAL_LDOPTS)
 
-$(XIPCODECDIR)/%.flash: $(XIPCODECDIR)/%.elf $(XIPCODEC_DIR)/xip-codec.py
-	$(call PRINTS,XIP $(@F))python3 $(XIPCODEC_DIR)/xip-codec.py split \
+$(XIPCODECDIR)/%.flash: $(XIPCODECDIR)/%.elf $(XIPCODEC_TOOL)
+	$(call PRINTS,XIP $(@F))python3 $(XIPCODEC_TOOL) split \
 		$(OC) $< $@
 
-$(XIPCODEC_FLASH): $(XIPCODECS) $(XIPCODEC_DIR)/xip-codec.py
-	$(call PRINTS,XIP $(@F))python3 $(XIPCODEC_DIR)/xip-codec.py pack \
+$(XIPCODEC_FLASH): $(XIPCODECS) $(XIPCODEC_TOOL)
+	$(call PRINTS,XIP $(@F))python3 $(XIPCODEC_TOOL) pack \
 		$@ $(XIPCODECS)

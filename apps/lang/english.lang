@@ -332,7 +332,7 @@
   <source>
     *: "PLAY = Yes"
     cowond2*: "MENU, or top-right = Yes"
-    creativezen*,gigabeat*,iaudiom5,iaudiox5,ipod*,iriverh10,iriverh10_5gb,mrobe100,sansac200*,sansaclip*,sansaconnect,sansae200*,sansafuze*,yp3: "SELECT = Yes"
+    creativezen*,gigabeat*,iaudiom5,iaudiox5,ipod*,iriverh10,iriverh10_5gb,mrobe100,sansac200*,sansaclip*,sansaconnect,sansae200*,sansafuze*,yp3*: "SELECT = Yes"
     iriverh100,iriverh120,iriverh300: "NAVI = Yes"
     mrobe500: "PLAY, POWER, or top-right = Yes"
     vibe500: "OK = Yes"
@@ -340,7 +340,7 @@
   <dest>
     *: "PLAY = Yes"
     cowond2*: "MENU, or top-right = Yes"
-    creativezen*,gigabeat*,iaudiom5,iaudiox5,ipod*,iriverh10,iriverh10_5gb,mrobe100,sansac200*,sansaclip*,sansaconnect,sansae200*,sansafuze*,yp3: "SELECT = Yes"
+    creativezen*,gigabeat*,iaudiom5,iaudiox5,ipod*,iriverh10,iriverh10_5gb,mrobe100,sansac200*,sansaclip*,sansaconnect,sansae200*,sansafuze*,yp3*: "SELECT = Yes"
     iriverh100,iriverh120,iriverh300: "NAVI = Yes"
     mrobe500: "PLAY, POWER, or top-right = Yes"
     vibe500: "OK = Yes"
@@ -2075,14 +2075,14 @@
   user: core
   <source>
     *: "Building database... %d found (OFF to return)"
-    gigabeat*,iaudiom5,iaudiox5,mrobe100,samsungyh*,yp3: "Building database... %d found (LEFT to return)"
+    gigabeat*,iaudiom5,iaudiox5,mrobe100,samsungyh*,yp3*: "Building database... %d found (LEFT to return)"
     gogearsa9200: "Building database... %d found (REW to return)"
     ipod*,iriverh10,iriverh10_5gb,sansac200*,sansae200*,sansafuze*,vibe500: "Building database... %d found (PREV to return)"
     iriverh100,iriverh120,iriverh300: "Building database... %d found (STOP to return)"
   </source>
   <dest>
     *: "Building database... %d found (OFF to return)"
-    gigabeat*,iaudiom5,iaudiox5,mrobe100,samsungyh*,yp3: "Building database... %d found (LEFT to return)"
+    gigabeat*,iaudiom5,iaudiox5,mrobe100,samsungyh*,yp3*: "Building database... %d found (LEFT to return)"
     gogearsa9200: "Building database... %d found (REW to return)"
     ipod*,iriverh10,iriverh10_5gb,sansac200*,sansae200*,sansafuze*,vibe500: "Building database... %d found (PREV to return)"
     iriverh100,iriverh120,iriverh300: "Building database... %d found (STOP to return)"
@@ -7282,7 +7282,7 @@
     ipod*: "PLAY/PAUSE to abort"
     iriverh10,iriverh10_5gb,sansac200*,sansae200*,vibe500: "PREV to abort"
     iriverh100,iriverh120,iriverh300: "STOP to abort"
-    yp3: "LEFT to abort"
+    yp3*: "LEFT to abort"
   </source>
   <dest>
     *: "OFF to abort"
@@ -7292,7 +7292,7 @@
     ipod*: "PLAY/PAUSE to abort"
     iriverh10,iriverh10_5gb,sansac200*,sansae200*,vibe500: "PREV to abort"
     iriverh100,iriverh120,iriverh300: "STOP to abort"
-    yp3: "LEFT to abort"
+    yp3*: "LEFT to abort"
   </dest>
   <voice>
     *: ""
@@ -17225,11 +17225,11 @@
   user: core
   <source>
     *: "Not enough memory for the database menus. Stop playback and try again."
-    yp3: "Not enough memory for the database menus. Try a lighter theme."
+    yp3*: "Not enough memory for the database menus. Try a lighter theme."
   </source>
   <dest>
     *: "Not enough memory for the database menus. Stop playback and try again."
-    yp3: "Not enough memory for the database menus. Try a lighter theme."
+    yp3*: "Not enough memory for the database menus. Try a lighter theme."
   </dest>
   <voice>
     *: "Not enough memory"
@@ -17527,15 +17527,15 @@
   user: core
   <source>
     *: none
-    yp3: "Not enough memory for the database while music plays. Stop playback? A lighter theme also helps."
+    yp3*: "Not enough memory for the database while music plays. Stop playback? A lighter theme also helps."
   </source>
   <dest>
     *: none
-    yp3: "Not enough memory for the database while music plays. Stop playback? A lighter theme also helps."
+    yp3*: "Not enough memory for the database while music plays. Stop playback? A lighter theme also helps."
   </dest>
   <voice>
     *: none
-    yp3: "Stop playback?"
+    yp3*: "Stop playback?"
   </voice>
 </phrase>
 <phrase>
@@ -17544,15 +17544,15 @@
   user: core
   <source>
     *: none
-    yp3: "Shut Down"
+    yp3*: "Shut Down"
   </source>
   <dest>
     *: none
-    yp3: "Shut Down"
+    yp3*: "Shut Down"
   </dest>
   <voice>
     *: none
-    yp3: "Shut Down"
+    yp3*: "Shut Down"
   </voice>
 </phrase>
 <phrase>
@@ -17561,15 +17561,15 @@
   user: core
   <source>
     *: none
-    yp3: "This theme leaves little memory: playback or the database may fail. Try a lighter theme."
+    yp3*: "This theme leaves little memory: playback or the database may fail. Try a lighter theme."
   </source>
   <dest>
     *: none
-    yp3: "This theme leaves little memory: playback or the database may fail. Try a lighter theme."
+    yp3*: "This theme leaves little memory: playback or the database may fail. Try a lighter theme."
   </dest>
   <voice>
     *: none
-    yp3: "Low memory"
+    yp3*: "Low memory"
   </voice>
 </phrase>
 <phrase>
@@ -17578,15 +17578,15 @@
   user: core
   <source>
     *: none
-    yp3: "Hold: Sel=OK R=Del L=Quit"
+    yp3*: "Hold: Sel=OK R=Del L=Quit"
   </source>
   <dest>
     *: none
-    yp3: "Hold: Sel=OK R=Del L=Quit"
+    yp3*: "Hold: Sel=OK R=Del L=Quit"
   </dest>
   <voice>
     *: none
-    yp3: ""
+    yp3*: ""
   </voice>
 </phrase>
 <phrase>
@@ -17646,15 +17646,15 @@
   user: core
   <source>
     *: none
-    yp3: "Not enough memory to record. Try a lighter theme."
+    yp3*: "Not enough memory to record. Try a lighter theme."
   </source>
   <dest>
     *: none
-    yp3: "Not enough memory to record. Try a lighter theme."
+    yp3*: "Not enough memory to record. Try a lighter theme."
   </dest>
   <voice>
     *: none
-    yp3: "Not enough memory"
+    yp3*: "Not enough memory"
   </voice>
 </phrase>
 <phrase>

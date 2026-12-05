@@ -33,7 +33,7 @@ $(BUILDDIR)/apps/features: $(APPSDIR)/features.txt  $(BUILDDIR)/firmware/common/
 $(BUILDDIR)/apps/genlang-features:  $(BUILDDIR)/apps/features
 	$(call PRINTS,GEN $(subst $(BUILDDIR)/,,$@))tr \\n : < $< > $@
 
-ifeq ($(MODELNAME),yp3)
+ifeq ($(TARGET),-DYP3_SL6801)
 # Modules reach core structs (mp3entry, user_settings, ...) by pointer, so a
 # layout change need not change the API size. With HAVE_EXACT_MODULE_API the
 # core and every module link in a hash of the core's view of the module API
