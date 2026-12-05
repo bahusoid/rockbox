@@ -62,7 +62,6 @@ MEMORY
     /* directory scans */ \
     F(libfirmware.a, disk_cache.o, dc_cache_probe) \
     F(libfirmware.a, file_internal.o, open_path_component) \
-    F(libfirmware.a, unicode.o, utf8_ucs_get_extra_bytes_count) \
     F(libfirmware.a, unicode.o, utf8encode_internal) \
     F(libfirmware.a, unicode.o, utf8encode) \
     F(libfirmware.a, fat.o, parse_short_direntry) \

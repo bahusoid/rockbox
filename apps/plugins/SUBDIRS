@@ -13,7 +13,7 @@ clock
 xworld
 
 /* for duke3d, wolf3d and quake */
-#if (PLUGIN_BUFFER_SIZE > 0x14000) && (CONFIG_PLATFORM & (PLATFORM_NATIVE|PLATFORM_HOSTED)) && (defined(CPU_ARM) || defined(CPU_MIPS)) && !defined(RG_NANO)
+#if (PLUGIN_BUFFER_SIZE > 0x20000) && (CONFIG_PLATFORM & (PLATFORM_NATIVE|PLATFORM_HOSTED)) && (defined(CPU_ARM) || defined(CPU_MIPS)) && !defined(RG_NANO)
 sdl
 #endif
 
@@ -55,7 +55,8 @@ zxbox
 /* For all big enough colour screens, iriver H1x0 and iAudio M5 */
 #if defined(HAVE_LCD_COLOR) && ( (LCD_HEIGHT >= 90 && LCD_WIDTH >=116) \
                               || (LCD_HEIGHT >= 96 && LCD_WIDTH >=75) ) \
- || defined(IRIVER_H100_SERIES) || defined(IAUDIO_M5)
+ && (PLUGIN_BUFFER_SIZE > 0x20000) \
+|| defined(IRIVER_H100_SERIES) || defined(IAUDIO_M5)
 pacbox
 #endif
 
