@@ -222,8 +222,8 @@
  * area) with its state trimmed to fit the arena plus the playback memory
  * lent while it plays (libfaad FAAD_SBR_LOWMEM). No PS:
  * HE-AAC v2 plays as mono. */
-#define CODEC_AAC_SBR_DEC
-#define FAAD_SBR_LOWMEM
+//#define CODEC_AAC_SBR_DEC
+//#define FAAD_SBR_LOWMEM
 /* More codec memory trimmed for the arena, each explained where it is used:
  * Tremor's packed codebooks and small stream pages; Opus's byte-wise CRC
  * and one-page buffers; WMA's buffers on the heap and its integer LSP
