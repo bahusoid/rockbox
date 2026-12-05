@@ -11,7 +11,7 @@ src/guess.c
 src/inertia.c
 src/keen.c
 src/lightup.c
-#if PLUGIN_BUFFER_SIZE > 0x14000
+#if PLUGIN_BUFFER_SIZE > 0x20000
 src/loopy.c
 #endif
 src/magnets.c
@@ -22,7 +22,7 @@ src/net.c
 src/netslide.c
 src/palisade.c
 src/pattern.c
-#if PLUGIN_BUFFER_SIZE > 0x14000
+#if PLUGIN_BUFFER_SIZE > 0x20000
 src/pearl.c
 #endif
 src/pegs.c
@@ -33,7 +33,7 @@ src/signpost.c
 src/singles.c
 src/sixteen.c
 src/slant.c
-#if PLUGIN_BUFFER_SIZE > 0x14000
+#if PLUGIN_BUFFER_SIZE > 0x20000
 src/solo.c
 #endif
 src/tents.c
