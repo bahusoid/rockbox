@@ -579,14 +579,14 @@ static bool backup_restore_tagcache(bool backup)
 
     if (backup)
     {
-        if (!rb->dir_exists(BACKUP_DIRECTORY))
+        if (!dir_exists(BACKUP_DIRECTORY))
             mkdir(BACKUP_DIRECTORY);
         snprintf(path, sizeof(path), "%s/"TAGCACHE_FILE_MASTER, tc_stat.db_path);
         snprintf(bu_path, sizeof(bu_path), "%s/"TAGCACHE_FILE_MASTER, BACKUP_DIRECTORY);
     }
     else
     {
-        if (!rb->dir_exists(BACKUP_DIRECTORY))
+        if (!dir_exists(BACKUP_DIRECTORY))
             return false;
         snprintf(path, sizeof(path), "%s/"TAGCACHE_FILE_MASTER, BACKUP_DIRECTORY);
         snprintf(bu_path, sizeof(bu_path), "%s/"TAGCACHE_FILE_MASTER, tc_stat.db_path);
@@ -864,7 +864,7 @@ enum plugin_status plugin_start(const void* parameter)
     filenametag_fd = -1;
 
     strlcpy(tc_stat.db_path, rb->global_settings->tagcache_db_path, sizeof(tc_stat.db_path));
-    if (!rb->dir_exists(tc_stat.db_path)) /* on fail use default DB path */
+    if (!dir_exists(tc_stat.db_path)) /* on fail use default DB path */
         strlcpy(tc_stat.db_path, ROCKBOX_DIR, sizeof(tc_stat.db_path));
     tc_stat.initialized = true;
     tc_stat.commit_step = -1;

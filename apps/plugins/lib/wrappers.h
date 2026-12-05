@@ -53,6 +53,7 @@
 #define strlcpy rb->strlcpy
 #define strrchr rb->strrchr
 #define fix_path_part rb->fix_path_part
+#define dir_exists rb->dir_exists
 
 #endif
 
