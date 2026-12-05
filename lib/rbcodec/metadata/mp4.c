@@ -306,9 +306,6 @@ static bool read_mp4_esds(int fd, struct mp3entry* id3, uint32_t* size)
         {
             id3->frequency = sample_rates[index];
         }
-#if defined(YP3_SL6801) && !defined(CODEC_AAC_SBR_DEC)
-        const unsigned long core_frequency = id3->frequency;
-#endif
 
         if (type == 5)
         {
@@ -384,16 +381,6 @@ static bool read_mp4_esds(int fd, struct mp3entry* id3, uint32_t* size)
             id3->frequency *= 2;
             sbr = true;
         }
-#if defined(YP3_SL6801) && !defined(CODEC_AAC_SBR_DEC)
-        /* No SBR decoder: HE-AAC plays its core at the core rate, without
-         * the high band, instead of the core samples at the SBR rate
-         * (twice as fast). */
-        if (sbr)
-        {
-            id3->frequency = core_frequency;
-            sbr = false;
-        }
-#endif
     }
 
     return sbr;
