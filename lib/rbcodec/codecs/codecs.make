@@ -164,7 +164,6 @@ endif
 endif #ifndef DEBUG
 
 ifndef APP_TYPE
-  CONFIGFILE := $(FIRMDIR)/export/config/$(MODELNAME).h
   CODEC_LDS := $(APPSDIR)/plugins/plugin.lds # codecs and plugins use same file
   CODECLINK_LDS := $(CODECDIR)/codec.link
 endif
@@ -222,7 +221,7 @@ $(CODECDIR)/aac_bsf.codec : $(CODECDIR)/libfaad.a
 
 $(CODECS): $(CODEC_LIBS) # this must be last in codec dependency list
 
-ifeq ($(MODELNAME),yp3)
+ifeq ($(TARGET),-DYP3_SL6801)
 ifneq ($(APP_TYPE),sdl-sim)     # the simulator has no codec flash
 include $(FIRMDIR)/target/arm/sl6801/xip-codecs/xip-codecs.make
 endif

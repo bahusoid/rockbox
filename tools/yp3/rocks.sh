@@ -1,18 +1,24 @@
 #!/bin/sh
-# Lay out built plugins as on the SD card: OUT/.rockbox/rocks/<category>/
-# (apps/plugins/CATEGORIES, as tools/buildzip.pl), OUT/.rockbox/viewers.config
-# for the plugins that exist and their licence texts in OUT/.rockbox/licenses/,
-# Rockbox's own in OUT/.rockbox/docs/ (System > Legal Notices opens them).
+# Lay out built plugins and their card files under OUT/RBDIR.
 # Plugins that failed to build are simply absent.
-#   tools/yp3/rocks.sh BUILD_DIR OUT_DIR
+#   tools/yp3/rocks.sh BUILD_DIR OUT_DIR [RBDIR]
 # BUILD_DIR is a build of this source tree.
 set -e
-[ $# -eq 2 ] || { echo "usage: $0 BUILD_DIR OUT_DIR" >&2; exit 2; }
+[ $# -ge 2 ] && [ $# -le 3 ] || {
+    echo "usage: $0 BUILD_DIR OUT_DIR [RBDIR]" >&2; exit 2;
+}
 RB=$(cd "$(dirname "$0")/../.." && pwd)
 B=$(realpath "$1")
 OUT=$(realpath -m "$2")
+RBDIR=${3:-.rockbox}
+case "$RBDIR" in
+    ""|.|..|../*|*/..|*/../*|/*) echo "rocks.sh: invalid RBDIR: $RBDIR" >&2; exit 2 ;;
+esac
+ROCKBOX=$OUT/$RBDIR
+[ -d "$ROCKBOX" ] || { echo "rocks.sh: missing $ROCKBOX" >&2; exit 1; }
 SRC=$RB/apps/plugins
-rm -rf "$OUT/.rockbox/rocks" "$OUT/.rockbox/licenses"
+rm -rf "$ROCKBOX/rocks" "$ROCKBOX/licenses"
+mkdir -p "$ROCKBOX/rocks"
 # Overlays: only the image viewer's decoders (they load into the plugin's
 # own buffer); rockbox apps/plugins/SOURCES drops the other loader stubs.
 for f in $(find "$B/apps/plugins" -name '*.rock' -o -path '*/imageviewer/*.ovl'); do
@@ -22,14 +28,18 @@ for f in $(find "$B/apps/plugins" -name '*.rock' -o -path '*/imageviewer/*.ovl')
         *) dir=$(sed -n "s/^$base,//p" "$SRC/CATEGORIES" | head -1) ;;
     esac
     [ -n "$dir" ] || dir=apps
-    mkdir -p "$OUT/.rockbox/rocks/$dir"
-    cp "$f" "$OUT/.rockbox/rocks/$dir/"
+    mkdir -p "$ROCKBOX/rocks/$dir"
+    cp "$f" "$ROCKBOX/rocks/$dir/"
 done
 # Level sets next to their games, as tools/buildzip.pl does.
 for lv in sokoban snake2; do
-    [ -f "$OUT/.rockbox/rocks/games/$lv.rock" ] && cp "$SRC/$lv.levels" "$OUT/.rockbox/rocks/games/"
+    if [ -f "$ROCKBOX/rocks/games/$lv.rock" ]; then
+        cp "$SRC/$lv.levels" "$ROCKBOX/rocks/games/"
+    fi
 done
-[ -f "$OUT/.rockbox/rocks/demos/rock88.rock" ] && cp "$SRC/rock88.r88" "$OUT/.rockbox/rocks/demos/"
+if [ -f "$ROCKBOX/rocks/demos/rock88.rock" ]; then
+    cp "$SRC/rock88.r88" "$ROCKBOX/rocks/demos/"
+fi
 # Plugin subdirs list extra card files (licenses, game data) in CARDFILES:
 # "<source> <destination under .rockbox/rocks>" per line; a source with a
 # build/ prefix is a generated file in the build dir. Only for built dirs,
@@ -49,7 +59,7 @@ for cf in "$SRC"/*/CARDFILES; do
             build/*) from=$B/apps/plugins/$name/${from#build/} ;;
             *) from=$d/$from ;;
         esac
-        to=$OUT/.rockbox/rocks/$to
+        to=$ROCKBOX/rocks/$to
         if [ -d "$from" ]; then          # a directory's contents merge into $to
             mkdir -p "$to"
             cp -r "$from/." "$to"
@@ -63,22 +73,24 @@ for cf in "$SRC"/*/CARDFILES; do
 done
 # Licence texts move to .rockbox/licenses/ (same paths): among the plugins a
 # folder holding only them shows as an empty one. Drop folders left empty.
-(cd "$OUT/.rockbox/rocks" &&
+(cd "$ROCKBOX/rocks" &&
  find . -type f \( -iname 'licen[cs]e*' -o -iname 'notice*' -o -iname 'copying*' \
      -o -iname '*-by-*.txt' \) | while read -r f; do
-    mkdir -p "$OUT/.rockbox/licenses/$(dirname "$f")"
-    mv "$f" "$OUT/.rockbox/licenses/$f"
+    mkdir -p "$ROCKBOX/licenses/$(dirname "$f")"
+    mv "$f" "$ROCKBOX/licenses/$f"
  done
  find . -mindepth 1 -type d -empty -delete)
 # Rockbox's licence texts, as tools/buildzip.pl names them
-mkdir -p "$OUT/.rockbox/docs"
+mkdir -p "$ROCKBOX/docs"
 for doc in COPYING LICENSES; do
-    cp "$RB/docs/$doc" "$OUT/.rockbox/docs/$doc.txt"
+    cp "$RB/docs/$doc" "$ROCKBOX/docs/$doc.txt"
 done
 # viewers.config lines name viewers/<plugin>; keep those that were built.
 while IFS= read -r line; do
     p=$(echo "$line" | cut -d, -f2)
-    [ -f "$OUT/.rockbox/rocks/$p.rock" ] && echo "$line"
-done < "$SRC/viewers.config" > "$OUT/.rockbox/viewers.config"
-echo "$(find "$OUT/.rockbox/rocks" -name '*.rock' | wc -l) plugins, $(du -sh "$OUT/.rockbox/rocks" | cut -f1) in $OUT/.rockbox/rocks;" \
-     "$(find "$OUT/.rockbox/licenses" -type f 2>/dev/null | wc -l) licence texts in $OUT/.rockbox/licenses"
+    if [ -f "$ROCKBOX/rocks/$p.rock" ]; then
+        echo "$line"
+    fi
+done < "$SRC/viewers.config" > "$ROCKBOX/viewers.config"
+echo "$(find "$ROCKBOX/rocks" -name '*.rock' | wc -l) plugins, $(du -sh "$ROCKBOX/rocks" | cut -f1) in $ROCKBOX/rocks;" \
+     "$(find "$ROCKBOX/licenses" -type f 2>/dev/null | wc -l) licence texts in $ROCKBOX/licenses"

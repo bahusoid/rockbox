@@ -17,6 +17,7 @@ GLOBAL_LDOPTS=""
 LDMAP_OPT="-Map"
 
 extradefines=""
+config_model=""
 use_logf="#undef ROCKBOX_HAS_LOGF"
 use_bootchart="#undef DO_BOOTCHART"
 use_logf_serial="#undef LOGF_SERIAL"
@@ -1551,6 +1552,29 @@ EOF
 
   exit
 }
+configure_yp3() {
+  target_id=255 # local experimental ID; not an upstream allocation
+  target="YP3_SL6801"
+  config_model="yp3"
+  memory=1 # low-memory feature bucket; actual SRAM size is 0x80000
+  armcortexm4cc
+  appextra=""
+  plugins="yes"
+  tool="" # firmware image is built by tools/yp3/yp3.make
+  boottool="false "
+  output="rockbox.yp3"
+  bootoutput="YP3-UNIMPLEMENTED-BOOTLOADER"
+  sysfont="08-Rockfont"
+  sysfontbl="08-Rockfont"
+  toolset="$genericbitmaptools reggen"
+  bmp2rb_mono="$rootdir/tools/bmp2rb -f 0"
+  bmp2rb_native="$rootdir/tools/bmp2rb -f 5"
+  t_cpu="arm"
+  t_manufacturer="sl6801"
+  t_model="yp3"
+  GCCOPTS="-g $GCCOPTS"
+  USE_ELF="yes"
+}
 
 ARG_CCACHE=
 ARG_ENCOPTS=
@@ -1747,6 +1771,9 @@ cat <<EOF
  ==Echo project==          280) F28 (WIP)
  270) Echo R1 (WIP)                              ==Hidizs==
 						 302) AP80 Pro Max (WIP)
+ ==YP3==
+ 6801) GC9106
+ 6802) ST7735S
  ==Nintendo==
  290) Nintendo 3DS (WIP)
 
@@ -4133,28 +4160,17 @@ fi
     t_model="shanlingq1"
     ;;
 
-    6801|yp3)
-    target_id=255 # local experimental ID; not an upstream allocation
-    modelname="yp3"
-    target="YP3_SL6801"
-    memory=1 # low-memory feature bucket; actual SRAM size is 0x80000
-    armcortexm4cc
-    appextra=""
-    plugins="yes"
-    tool="false " # no firmware packaging/boot path exists yet
-    boottool="false "
-    output="YP3-UNIMPLEMENTED-IMAGE"
-    bootoutput="YP3-UNIMPLEMENTED-BOOTLOADER"
-    sysfont="08-Rockfont"
-    sysfontbl="08-Rockfont"
-    toolset="$genericbitmaptools reggen"
-    bmp2rb_mono="$rootdir/tools/bmp2rb -f 0"
-    bmp2rb_native="$rootdir/tools/bmp2rb -f 5"
-    t_cpu="arm"
-    t_manufacturer="sl6801"
-    t_model="yp3"
-    GCCOPTS="-g $GCCOPTS"
-    USE_ELF="yes"
+    6801|yp3|yp3_gc9106)
+    #model name format: yp3_[board_name]
+    #board name is used by packaging tool 
+    modelname="yp3_gc9106"
+    configure_yp3
+    ;;
+
+    6802|yp3_st7735s)
+    modelname="yp3_st7735s"
+    extradefines="$extradefines -DYP3_BOARD_ST7735S"
+    configure_yp3
     ;;
 
     270|echor1)
@@ -4481,6 +4497,12 @@ fi
       ;;
 
   esac
+
+if [ "$target" = "YP3_SL6801" ] && [ "$apps" = "apps" ] && \
+   [ "$simulator" != "yes" ] && [ -z "$app_type" ]; then
+    extradefines="$extradefines -DYP3_RECOVERY_WATCHDOG"
+fi
+
   # to be able running "make manual" from non-manual configuration
   case $modelname in
       iriverh1??)
@@ -4989,6 +5011,7 @@ export DOCSDIR=${rootdir}/docs
 export MANUALDIR=${rootdir}/manual
 export DEBUG=${debug}
 export MODELNAME=${modelname}
+${config_model:+export CONFIG_MODEL=$config_model}
 export FLASHFILE=${flash}
 export TARGET_ID=${target_id}
 export TARGET=-D${target}
