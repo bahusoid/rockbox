@@ -444,9 +444,15 @@ add_handle(unsigned int flags, size_t data_size, const char *path,
     return h;
 }
 
+#ifdef YP3_SL6801
+#define CODEC_FILEBUF_ICODE ICODE_ATTR
+#else
+#define CODEC_FILEBUF_ICODE
+#endif
+
 /* Return a pointer to the memory handle of given ID.
    NULL if the handle wasn't found */
-static struct memory_handle * find_handle(int handle_id)
+static struct memory_handle * CODEC_FILEBUF_ICODE find_handle(int handle_id)
 {
     struct memory_handle *h = NULL;
     struct lld_node *mru = mru_cache.head;
@@ -1263,7 +1269,7 @@ static void rebuffer_handle(int handle_id, off_t newpos)
 }
 
 /* Backend to bufseek and bufadvance */
-static int seek_handle(struct memory_handle *h, off_t newpos)
+static int CODEC_FILEBUF_ICODE seek_handle(struct memory_handle *h, off_t newpos)
 {
     if ((newpos < h->start || newpos >= h->end) &&
         (newpos < h->filesize || h->end < h->filesize)) {
@@ -1304,7 +1310,7 @@ int bufseek(int handle_id, size_t newpos)
      ERR_INVALID_VALUE if the new requested position was before the beginning
      or beyond the end of the file
  */
-int bufadvance(int handle_id, off_t offset)
+int CODEC_FILEBUF_ICODE bufadvance(int handle_id, off_t offset)
 {
     struct memory_handle *h = find_handle(handle_id);
     if (!h)
@@ -1335,8 +1341,8 @@ off_t bufftell(int handle_id)
 /* Used by bufread and bufgetdata to prepare the buffer and retrieve the
  * actual amount of data available for reading. It does range checks on
  * size and returns a valid (and explicit) amount of data for reading */
-static struct memory_handle *prep_bufdata(int handle_id, size_t *size,
-                                          bool guardbuf_limit)
+static struct memory_handle * CODEC_FILEBUF_ICODE
+prep_bufdata(int handle_id, size_t *size, bool guardbuf_limit)
 {
     struct memory_handle *h = find_handle(handle_id);
     if (!h)
@@ -1418,7 +1424,7 @@ static struct memory_handle *prep_bufdata(int handle_id, size_t *size,
    Return the number of bytes copied or < 0 for failure (handle not found).
    The caller is blocked until the requested amount of data is available.
 */
-ssize_t bufread(int handle_id, size_t size, void *dest)
+ssize_t CODEC_FILEBUF_ICODE bufread(int handle_id, size_t size, void *dest)
 {
     const struct memory_handle *h =
         prep_bufdata(handle_id, &size, false);

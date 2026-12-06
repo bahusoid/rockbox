@@ -336,8 +336,14 @@ static void codec_pcmbuf_insert_callback(
     }
 }
 
+#ifdef YP3_SL6801
+#define CODEC_FILEBUF_ICODE ICODE_ATTR
+#else
+#define CODEC_FILEBUF_ICODE
+#endif
+
 /* helper function, not a callback */
-static bool codec_advance_buffer_counters(size_t amount)
+static bool CODEC_FILEBUF_ICODE codec_advance_buffer_counters(size_t amount)
 {
     if (bufadvance(ci.audio_hid, amount) < 0)
     {
@@ -351,7 +357,7 @@ static bool codec_advance_buffer_counters(size_t amount)
 }
 
 /* copy up-to size bytes into ptr and return the actual size copied */
-static size_t codec_filebuf_callback(void *ptr, size_t size)
+static size_t CODEC_FILEBUF_ICODE codec_filebuf_callback(void *ptr, size_t size)
 {
     ssize_t copy_n = bufread(ci.audio_hid, size, ptr);
 
