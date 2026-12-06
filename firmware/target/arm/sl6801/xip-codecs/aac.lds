@@ -2,11 +2,13 @@
 /* aac (libfaad + libm4a) run from flash. libfaad is built with CODEC_XIP, so
  * its ICODE_ATTR/ICONST_ATTR/IBSS_ATTR objects are in the arena already;
  * this list adds codeclib/libm4a code and tables (built for in-arena codecs,
- * no IRAM attributes) that run per frame. */
+ * no IRAM attributes) that run at startup or per frame. */
 /* First guess (unmeasured): per-frame code of the LC decode path and the
  * IMDCT/FFT with its twiddle tables. Bigger candidates left in flash:
  * iq_table (32 KiB, one load per nonzero coefficient), revtab (8 KiB). */
 #define XIP_HOT_SECTIONS \
+    *libm4a.a:demux.o(.text.qtmovie_read*) \
+    *libm4a.a:m4a.o(.text.stream_*) \
     *(.text.faad_getbits*) \
     *(.text.faad_showbits*) \
     *(.text.faad_flushbits*) \
