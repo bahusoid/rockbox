@@ -199,8 +199,8 @@
 #define IHIFI_800_PAD      68
 #define XDUOO_X3II_PAD     69
 #define XDUOO_X20_PAD      70
+#define YP3_PAD           71
 #define EROSQ_PAD          72
-// 71 can be reused
 #define FIIO_M3K_PAD       73
 #define SHANLING_Q1_PAD    74
 #define ECHO_R1_PAD        75
@@ -211,7 +211,6 @@
 #define HIDIZS_AP80MAX_PAD 80
 #define PSP_PAD            81
 #define IRIVER_E150_PAD    82
-#define YP3_PAD           81
 
 /* CONFIG_REMOTE_KEYPAD */
 #define H100_REMOTE   1
@@ -402,6 +401,7 @@ Lyre prototype 1 */
 #define RTC_DS1339_DS3231   7 /* h1x0 RTC mod */
 #define RTC_IMX31L   8
 #define RTC_RX5X348AB 9
+#define RTC_SL6801   10/* SL6801 PMU 30calendar */
 #define RTC_TCC780X  11
 #define RTC_MR100  12
 #define RTC_MC13783  13 /* Freescale MC13783 PMIC */
@@ -421,7 +421,6 @@ Lyre prototype 1 */
 #define RTC_STM32H743 27
 #define RTC_X1600    28 /* Ingenic X1600 */
 #define RTC_ATJ213X  29
-#define RTC_SL6801   28 /* SL6801 PMU calendar */
 
 /* USB On-the-go */
 #define USBOTG_M66591   6591 /* M:Robe 500 */

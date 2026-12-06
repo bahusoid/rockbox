@@ -3277,7 +3277,7 @@ static void audio_finalise_track_change(void)
 #endif
 #ifdef TARGET_ARENA_PCM_SIZE
     if (filling == STATE_STOPPED)
-        audio_arena_ring_change(track_id3, true);
+        audio_arena_ring_change(id3_get(PLAYING_ID3), true);
 #endif
 }
 

@@ -1014,7 +1014,7 @@ int sd_event(long id, intptr_t data)
 {
     if (sd_state != STATE_READY)
         return 0;
-    return storage_event_default_handler(id, data, last_activity, STORAGE_SD);
+    return storage_event_default_handler(id, data, last_activity, CONFIG_STORAGE);
 }
 
 #ifdef CONFIG_STORAGE_MULTI

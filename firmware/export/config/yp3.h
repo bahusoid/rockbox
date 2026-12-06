@@ -181,7 +181,7 @@
 /* SBC: the portable encoder in IRAM (17% of a core at 192 MHz); the boot
  * ROM's float encoder (HAVE_BLUETOOTH_SBC_ENCODER, bt-sbc-yp3.c) needs no
  * SRAM but 53%, too much next to a codec. */
-#define CONFIG_STORAGE STORAGE_SD
+#define CONFIG_STORAGE STORAGE(0, SD)
 #define HAVE_FLASH_STORAGE
 #define HAVE_FAT16SUPPORT
 #define HAVE_SEMAPHORE_OBJECTS

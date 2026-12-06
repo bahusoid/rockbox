@@ -939,7 +939,7 @@ static void handle_scsi_ready(struct command_block_wrapper* cbw)
         ejected[lun] = true;
 
     /* A fixed drive can be unavailable without a hotswap/present callback. */
-    if(ejected[lun] || block_count == 0)
+    if(ejected[lun] || hw_sector_count == 0)
         lun_present = false;
 
     unsigned int block_size_mult = 1; /* Number of LOGICAL storage device blocks in each USB block */
