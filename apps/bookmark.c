@@ -1250,6 +1250,21 @@ bool bookmark_mrb_load()
     return ret;
 }
 
+/* Load the newest bookmark directly, without opening the bookmark menu. */
+bool bookmark_mrb_load_latest(void)
+{
+    char* bookmark = NULL;
+    int fd = open(RECENT_BOOKMARK_FILE, O_RDONLY);
+
+    if (fd >= 0) {
+        if (read_line(fd, global_temp_buffer, sizeof(global_temp_buffer)) > 0)
+            bookmark = global_temp_buffer;
+        close(fd);
+    }
+
+    return bookmark != NULL && play_bookmark(bookmark);
+}
+
 /* ----------------------------------------------------------------------- */
 /* This function handles an autobookmark creation.  This is an interface   */
 /* function.                                                               */

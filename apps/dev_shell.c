@@ -34,6 +34,7 @@
 #include "misc.h"
 #include "gui/wps.h"
 #include "gui/list.h"
+#include "bookmark.h"
 #ifdef HAVE_TAGCACHE
 #include "tagcache.h"
 #include "tagtree.h"
@@ -202,6 +203,8 @@ static void monitor_thread(void)
 
 /* Plugin the shell asked the UI thread to run (`run PATH`). */
 static char ui_run_path[MAX_PATH];
+static uint32_t bmark_t0;
+static struct dev_sd_stats bmark_sd0;
 
 /* Hand a request (fmt with one %s) to the UI thread. One at a time: a second
  * request sent before the UI thread took the first used to overwrite it
@@ -457,6 +460,17 @@ static void ui_run_request(char *path)
     }
     if (!strncmp(path, "@playlist:", 10)) {
         play_playlist(path + 10);
+        return;
+    }
+    if (!strcmp(path, "@bmark")) {
+        bool ok = bookmark_mrb_load_latest();
+        unsigned long us = dev_usec() - bmark_t0;
+        dev_log("bmark: %s in %lu ms: sd reads %lu sectors in %lu calls",
+                ok ? "ok" : "failed", us / 1000,
+                (unsigned long)(dev_sd_stats.read_sectors -
+                                bmark_sd0.read_sectors),
+                (unsigned long)(dev_sd_stats.read_calls -
+                                bmark_sd0.read_calls));
         return;
     }
     if (!strncmp(path, "@browse:", 8)) {
@@ -842,6 +856,18 @@ static bool sh_stop(char *arg)
 {
     (void)arg;
     audio_stop();
+    return true;
+}
+
+static bool sh_bmark(char *arg)
+{
+    (void)arg;
+    if (audio_buffer_lent("bmark"))
+        return false;
+    bmark_t0 = dev_usec();
+    bmark_sd0 = dev_sd_stats;
+    dev_log("bmark: loading most recent");
+    ui_run_post("%s", "@bmark");
     return true;
 }
 
@@ -1623,6 +1649,7 @@ static const struct dev_cmd sh_cmds[] = {
     { "health",    sh_health,     "health [reset]" },
     { "sdlog",     sh_sdlog,      "sdlog on|off" },
     { "stop",      sh_stop,       "stop" },
+    { "bmark",     sh_bmark,      "bmark (load most recent bookmark)" },
     { "play",      sh_play,       "play FILE" },
     { "vol",       sh_vol,        "vol DB" },
 #if CONFIG_RTC
