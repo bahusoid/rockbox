@@ -2880,6 +2880,25 @@ static int audio_fill_file_buffer(void)
     if (play_status == PLAY_STOPPED)
         return LOAD_TRACK_ERR_FAILED;
 
+#ifdef YP3_SL6801
+    /* While the current track is waiting for PCM to start, do not start
+     * metadata parsing or preload another track; that work can starve the
+     * code
+     */
+    if (play_status == PLAY_PLAYING 
+        && filling > STATE_IDLE
+        && playlist_peek_offset >=0
+        && !pcm_is_playing() 
+        && skip_pending == TRACK_SKIP_NONE 
+        && !track_list_empty()
+        && playlist_peek(1, NULL, 0))
+    {
+        yield();
+        audio_queue_post(Q_AUDIO_FILL_BUFFER, 0);
+        return LOAD_TRACK_OK;
+    }
+#endif
+
     trigger_cpu_boost();
 
     /* Must reset the buffer before use if trashed or voice only - voice
