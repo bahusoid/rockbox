@@ -67,6 +67,11 @@ $$(XIPCODECDIR)/$(1).link: XIP_SLOT_FLAGS := \
 	-DXIP_SLOT_SIZE=$$(word 2,$$(XIP_$(1)_SLOT))
 endef
 $(foreach c,$(XIP_CODEC_ALL),$(eval $(call XIP_LIB_template,$(c),$(XIP_$(c)_LIB))))
+
+# Tight XIP slots stay on -Os; the other codec libraries keep -O2.
+$(XIP_vorbis_OBJ): CODECFLAGS += -Os
+
+$(XIP_opus_OBJ) $(XIPCODECDIR)/opus.o: CODECFLAGS += -Os
 # their header dependencies (-MMD): the normal build's covers only its own
 # objects
 -include $(XIP_OBJ:.o=.d)
