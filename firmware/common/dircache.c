@@ -198,6 +198,7 @@ struct dircache_entry
 /* spare us some tedium */
 #define ENTRYSIZE   (sizeof (struct dircache_entry))
 
+#ifndef DISABLE_EXFAT
 /* dircache_entry packs directory location into bitfields; skip exFAT entries
  * that exceed these limits to avoid truncation and wrong entry updates. */
 static bool dircache_native_entry_fits(const struct file_base_info *infop)
@@ -208,6 +209,13 @@ static bool dircache_native_entry_fits(const struct file_base_info *infop)
     return infop->fatfile.e.entry <= 0xffffu &&
            infop->fatfile.e.entries <= 0x1fu;
 }
+#else
+static bool dircache_native_entry_fits(const struct file_base_info *infop)
+{
+    (void)infop;
+    return true;
+}
+#endif
 
 /* thread and kernel stuff */
 static struct event_queue dircache_queue SHAREDBSS_ATTR;
@@ -1402,10 +1410,12 @@ static void sab_process_sub(struct sab *sabp)
         infop->fatfile.e.entries    = ce->direntries;
         infop->dcfile.idx           = idx;
         infop->dcfile.serialnum     = ce->serialnum;
+#ifndef DISABLE_EXFAT
         /* Restore exFAT stream info (nofat flag, filesize) that was not
          * stored in the cache entry; needed before fat_readwrite on this
          * directory's stream. No-op on FAT32 volumes. */
         fat_file_exfat_refresh(&infop->fatfile);
+#endif
     } /* end while */
 }
 
@@ -1870,7 +1880,7 @@ static void build_volumes(void)
            "ready" volumes */
         if (dcvolp->status == DIRCACHE_READY)
             continue;
-#ifdef DIRCACHE_SKIP_EXFAT
+#if defined(DIRCACHE_SKIP_EXFAT) && !defined(DISABLE_EXFAT)
         /* Skip exFAT partitions */
         if (fat_is_exfat(IF_MV(i)))
         {
