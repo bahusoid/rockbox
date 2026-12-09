@@ -182,8 +182,10 @@
  * ROM's float encoder (HAVE_BLUETOOTH_SBC_ENCODER, bt-sbc-yp3.c) needs no
  * SRAM but 53%, too much next to a codec. */
 #define CONFIG_STORAGE STORAGE_SD
+#define DISABLE_EXFAT
 #define HAVE_FLASH_STORAGE
-#define HAVE_FAT16SUPPORT
+//#define HAVE_FAT16SUPPORT
+#define HAVE_QUICKSCREEN
 #define HAVE_SEMAPHORE_OBJECTS
 #define INCLUDE_TIMEOUT_API
 #ifdef YP3_DEV
@@ -233,6 +235,8 @@
 #define WMA_HEAP_BUFFERS
 #define WMA_NO_SOFT_FLOAT
 #define FFMPEG_VLC_LOWMEM
+//Such tiny sizes won't fit with DEBUG symbols (not supposed to run it on device)
+#if !defined(DEBUG) && !defined(SIMULATOR)
 /* MAD's largest decode frame is over 7 KiB, before its callers. */
 #define TARGET_CODEC_STACK_SIZE (12 * 1024)
 /* Measured peaks (dev `mem`, MP3/FM/recording): buffering 1.1 KiB (metadata
@@ -240,9 +244,12 @@
 #define TARGET_BUFFERING_STACK_SIZE (4 * 1024)
 #define TARGET_AUDIO_STACK_SIZE (3 * 1024)
 #define TARGET_SCROLL_STACK_SIZE (2 * 1024)
+#endif
+
 #define HAVE_XIP_CODEPAGE_TABLES
 /* English UI for the first build; metadata keeps all codepage conversions. */
 #define HAVE_BUILTIN_LANGUAGE_ONLY
+//#define HAVE_DC_READAHEAD
 /* Disk-only database with reduced buffers. */
 #define HAVE_TAGCACHE
 #define TAGCACHE_LOWMEM
