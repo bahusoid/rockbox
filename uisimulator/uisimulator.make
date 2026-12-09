@@ -17,7 +17,7 @@ SIMOBJ = $(call c2obj,$(SIMSRC))
 OTHER_SRC += $(SIMSRC)
 
 SIMLIB = $(BUILDDIR)/uisimulator/libuisimulator.a
-ifneq (,$(filter yp3,$(MODELNAME)))
+ifeq ($(TARGET),-DYP3_SL6801)
 UIBMP=
 else ifeq (yes,$(APPLICATION))
 UIBMP=
