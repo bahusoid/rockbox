@@ -408,6 +408,9 @@ sub buildzip {
     open(IGNORE, ">$temp_dir/bookmark.ignore")  || die "can't open bookmark.ignore";
     close(IGNORE);
 
+    if ($modelname =~ /yp3_.+/) {
+        $modelname = "yp3";
+    }
     # the samsung ypr0 has a loader script that's needed in the zip
     if ($modelname =~ /samsungypr[01]/) {
         glob_copy("$ROOT/utils/ypr0tools/rockbox.sh", "$temp_dir/");
