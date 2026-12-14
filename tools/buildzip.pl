@@ -389,6 +389,8 @@ sub buildzip {
         my $cmd = "$ROOT/tools/convbdf -f $ROOT/fonts/*bdf >/dev/null 2>&1";
         print($cmd."\n") if $verbose;
         system($cmd);
+        glob_copy("$ROOT/fonts/*.fnt", ".");
+
         copy("$ROOT/fonts/COPYING", "COPYING-fonts.txt");
         chdir("../../");
 
