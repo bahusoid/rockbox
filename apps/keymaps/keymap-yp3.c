@@ -18,6 +18,7 @@ static const struct button_mapping standard[] = {
     { ACTION_TREE_STOP,     BUTTON_RIGHT|BUTTON_REPEAT,       BUTTON_RIGHT },
     { ACTION_STD_CONTEXT,        BUTTON_SELECT|BUTTON_REPEAT,            BUTTON_SELECT },
     { ACTION_STD_OK,        BUTTON_SELECT|BUTTON_REL,            BUTTON_SELECT },
+    { ACTION_STD_QUICKSCREEN,        BUTTON_SELECT|BUTTON_UP,            BUTTON_NONE },
     LAST_ITEM_IN_LIST
 };
 /* Browser, lists and menus: Up+Left goes home (main menu). */
@@ -42,6 +43,7 @@ static const struct button_mapping wps[] = {
     { ACTION_WPS_HOTKEY, BUTTON_DOWN|BUTTON_REL, BUTTON_DOWN },
     { ACTION_WPS_VOLDOWN, BUTTON_DOWN|BUTTON_REPEAT, BUTTON_NONE },
     { ACTION_WPS_MENU, BUTTON_UP|BUTTON_LEFT, BUTTON_NONE },
+    { ACTION_WPS_QUICKSCREEN, BUTTON_SELECT|BUTTON_UP, BUTTON_NONE },
     LAST_ITEM_IN_LIST
 };
 /* Option values: Up/Down change it. */
@@ -127,6 +129,23 @@ static const struct button_mapping keyboard[] = {
     { ACTION_KBD_ABORT, BUTTON_UP|BUTTON_LEFT, BUTTON_NONE },
     LAST_ITEM_IN_LIST
 };
+
+#ifdef HAVE_QUICKSCREEN
+static const struct button_mapping button_context_quickscreen[] =
+{
+    { ACTION_QS_TOP,     BUTTON_UP|BUTTON_REL,           BUTTON_NONE },
+    { ACTION_QS_TOP,     BUTTON_UP|BUTTON_REPEAT,        BUTTON_NONE },
+    { ACTION_QS_DOWN,    BUTTON_DOWN|BUTTON_REL,         BUTTON_NONE },
+    { ACTION_QS_DOWN,    BUTTON_DOWN|BUTTON_REPEAT,      BUTTON_NONE },
+    { ACTION_QS_LEFT,    BUTTON_LEFT|BUTTON_REL,             BUTTON_NONE },
+    { ACTION_QS_LEFT,    BUTTON_LEFT|BUTTON_REPEAT,          BUTTON_NONE },
+    { ACTION_QS_RIGHT,   BUTTON_RIGHT|BUTTON_REL,             BUTTON_NONE },
+    { ACTION_QS_RIGHT,   BUTTON_RIGHT|BUTTON_REPEAT,          BUTTON_NONE },
+    { ACTION_STD_CANCEL, BUTTON_SELECT|BUTTON_REL, BUTTON_SELECT },
+    LAST_ITEM_IN_LIST__NEXTLIST(CONTEXT_STD)
+};
+#endif
+
 /* Yes/no: Select is yes; any other key (Up+Left too) is no. */
 static const struct button_mapping yesno[] = {
     { ACTION_YESNO_ACCEPT, BUTTON_SELECT, BUTTON_NONE },
@@ -162,6 +181,9 @@ const struct button_mapping *get_context_mapping(int context)
     case CONTEXT_MAINMENU: return lists;
     case CONTEXT_KEYBOARD: return keyboard;
     case CONTEXT_SETTINGS_TIME: return settime;
+#ifdef HAVE_QUICKSCREEN
+    case CONTEXT_QUICKSCREEN: return button_context_quickscreen;
+#endif
 #ifdef HAVE_PITCHCONTROL
     case CONTEXT_PITCHSCREEN: return pitchscreen;
 #endif
