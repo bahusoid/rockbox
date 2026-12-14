@@ -60,7 +60,7 @@
 %s%ac%?it<%it|%fn>
 %?if(%it, =, %id)<|%s%ac%?id<%id|%?d(1)<%d(1)>>>
 %s%ac%?ia<%ia|%?iA<%iA|%?d(2)<%d(2)>>>
-%ac%?iy<%iy|>
+%?if(%fh, <, 19)<%ac%iy>
 %?if(%fh, <, 14)<%ac%fb kbps %fk %fc>
 
 %Vl(b,0,74,-,60,1)
