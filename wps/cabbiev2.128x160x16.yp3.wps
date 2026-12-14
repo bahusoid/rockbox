@@ -4,9 +4,8 @@
 #
 %wd
 #Load Images
-%X(wpsbackdrop-128x160x16.bmp)
-%xl(A,lock-176x132x16.bmp,0,0,2)
-%xl(B,battery-176x132x16.bmp,0,0,10)
+#%X(wpsbackdrop-128x160x16.bmp)
+#%xl(A,lock-176x132x16.bmp,0,0,2)
 %xl(C,volume-176x132x16.bmp,0,0,10)
 %xl(D,shuffle-176x132x16.bmp,0,0)
 %xl(E,repeat-176x132x16.bmp,0,0,4)
@@ -14,12 +13,12 @@
 
 #Image Viewports
 #Hold Image
-%V(9,142,13,10,1)
-%?mh<%xd(Aa)|%xd(Ab)>
+#%V(9,142,13,10,1)
+#%?mh<%xd(Aa)|%xd(Ab)>
 
-#Battery Image
-%V(28,143,16,9,1)
-%?bp<%?bc<%xd(Ba)|%xd(Bb)>|%?bl<|%xd(Bc)|%xd(Bd)|%xd(Be)|%xd(Bf)|%xd(Bg)|%xd(Bh)|%xd(Bi)|%xd(Bj)>>
+#Battery Level
+%V(0,143,45,17,1)
+%ac%bl%%%?bc<+|%?bp<~>>
 
 #Volume Image
 %V(48,143,13,9,1)
@@ -43,9 +42,6 @@
 %V(116,143,12,9,1)
 %xd(btr,%Bt,-1)%xd(btb,%Bb,-1)
 
-#The backdrop's "Now Playing" bar and progress track, drawn as viewport
-#colours: the YP3 loads no backdrops (YP3 only: this file)
-%V(7,2,114,12,1)%Vb(f0c122)%Vf(000000)
 %ac%Sx(Now Playing)
 
 %?C<%C%Vd(a)|%Vd(b)>
@@ -53,26 +49,30 @@
 #NowPlaying - AA
 %Vl(a,5,88,118,24,1)
 %s%ac%?it<%it|%fn>
-%s%ac%?ia<%ia|%?iA<%iA|%?d(2)<%d(2)|%(root%)>>>
+%s%ac%?ia<%ia|%?iA<%iA|%?d(2)<%d(2)>>>
 #Album Art
 %Vl(a,5,15,118,70,1)
 %Cl(0,0,118,70)
 %Cd
 
 #Now Playing - NOAA
-%Vl(b,0,15,-,84,1)
-
-%s%ac%?id<%id|%?d(1)<%d(1)|%(root%)>>
+%Vl(b,0,2,-,100,1)
 %s%ac%?it<%it|%fn>
-%s%ac%?ia<%ia|%?iA<%iA|%?d(2)<%d(2)|%(root%)>>>
+%?if(%it, =, %id)<|%s%ac%?id<%id|%?d(1)<%d(1)>>>
+%s%ac%?ia<%ia|%?iA<%iA|%?d(2)<%d(2)>>>
+%ac%?iy<%iy|>
+%?if(%fh, <, 14)<%ac%fb kbps %fk %fc>
 
-%s%ac%Sx(Next Track:)
-%s%ac%?It<%It|%Fn>
+%Vl(b,0,74,-,60,1)
+%?Fn<%ac%Sx(Next Track:)>
+%ac%s%?It<%It|%Fn>
+%?if(%fh, <, 16)<%?Fn<%s%ac%?Ia<%Ia|%?IA<%IA|%?D(2)<%D(2)>>>>>
 
 #Time and Playlist Info
-%V(8,126,112,12,1)
-%al%pc%ac%?Sr<%pe/%pp|%pp/%pe>%ar%pr
+%V(2,126,124,16,1)
+%s%al%pc%ac%?Sr<%pe/%pp|%pp/%pe>%ar%pr
 
-#Progressbar, on the track's grey
-%V(8,116,112,8,1)%Vb(5f5f5f)
-%pb(0,0,112,8,pb-128x160x16.bmp)
+#Progressbar
+%V(8,120,112,5,1)
+%Vf(FDE84E)
+%pb(0,0,112,4)
