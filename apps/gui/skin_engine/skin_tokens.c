@@ -1312,6 +1312,23 @@ const char *get_token_value(struct gui_wps *gwps,
             return token->value.i < LANG_LAST_INDEX_IN_ARRAY ?
                                    (char*)P2STR(ID2P(token->value.i)) : "<ERR>";
 
+        case SKIN_TOKEN_FONT_HEIGHT:
+        {
+            int font = 0;
+            if (gwps->display->getuifont)
+                font = gwps->display->getuifont();
+            if (gwps->display->current_viewport &&
+                *gwps->display->current_viewport)
+            {
+                font = (*gwps->display->current_viewport)->font;
+            }
+            struct font *font_info = font_get(font);
+            numeric_ret = font_info ? font_info->height : 0;
+            itoa_buf(buf, buf_size, numeric_ret);
+            numeric_buf = buf;
+            goto gtv_ret_numeric_tag_info;
+        }
+
         case SKIN_TOKEN_PLAYLIST_ENTRIES:
             numeric_ret = playlist_amount();
             itoa_buf(buf, buf_size, numeric_ret);

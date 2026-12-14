@@ -77,6 +77,7 @@ static const struct tag_info legal_tags[] =
     TAG(SKIN_TOKEN_VIEWPORT_TEXTSTYLE,     "Vs" , "S|s", SKIN_REFRESH_STATIC),
     TAG(SKIN_TOKEN_VIEWPORT_GRADIENT_SETUP,"Vg" , "SS|s", SKIN_REFRESH_STATIC|NOBREAK),
     TAG(SKIN_TOKEN_VIEWPORT_DRAWONBG,      "VB" , "", SKIN_REFRESH_STATIC|NOBREAK),
+    TAG(SKIN_TOKEN_FONT_HEIGHT,            "fh" , "", SKIN_REFRESH_STATIC),
 
     TAG(SKIN_TOKEN_VIEWPORT_CONDITIONAL,   "Vl" , "S[IP][IP][ip][ip]i", 0),
     TAG(SKIN_TOKEN_UIVIEWPORT_LOAD,        "Vi" , "s[IP][IP][ip][ip]i", 0),
@@ -340,4 +341,3 @@ const struct tag_info* find_tag(const char *name)
     }
     return tag;
 }
-
