@@ -484,7 +484,9 @@ static void empty_playlist_unlocked(struct playlist_info* playlist, bool resume)
 
     playlist->filename[0] = '\0';
 
+#ifndef DISABLE_RAM_PLAYLIST
     chunk_alloc_free(&playlist->name_chunk_buffer);
+#endif
 
     playlist->seed = 0;
 
@@ -1098,6 +1100,7 @@ static int get_track_filename(struct playlist_info* playlist, int index,
     }
 #endif /* HAVE_DIRCACHE */
 
+#ifndef DISABLE_RAM_PLAYLIST
     if ((playlist->flags & PLAYLIST_FLAG_DIRPLAY) && !control_file && max < 0)
     {
         char *namebuf = chunk_get_data(&playlist->name_chunk_buffer, seek);
@@ -1105,7 +1108,9 @@ static int get_track_filename(struct playlist_info* playlist, int index,
         chunk_put_data(&playlist->name_chunk_buffer, namebuf, seek);
         NOTEF("%s [in Ram]: 0x%x %s", __func__, seek, tmp_buf);
     }
-    else if (max < 0)
+    else
+#endif
+    if (max < 0)
     {
         if (control_file)
         {
@@ -1928,6 +1933,7 @@ static void dc_thread_playlist(void)
 }
 #endif
 
+#ifndef DISABLE_RAM_PLAYLIST
 /*
  * Allocate name chunk buffer header for in-ram playlists
  */
@@ -1946,6 +1952,7 @@ static void alloc_namebuffer(void)
     core_chunk_alloc_init(&playlist->name_chunk_buffer, NAME_CHUNK_SZ, name_chunks);
 #undef NAME_CHUNK_SZ
 }
+#endif /* DISABLE_RAM_PLAYLIST */
 
 /*
  * Allocate a temporary buffer for loading playlists
@@ -2053,6 +2060,7 @@ void playlist_shutdown(void)
     playlist_write_unlock(playlist);
 }
 
+#ifndef DISABLE_RAM_PLAYLIST
 /*
  * Add track to in_ram playlist.  Used when playing directories.
  */
@@ -2096,6 +2104,7 @@ int playlist_add(const char *filename)
     playlist_write_unlock(playlist);
     return 0;
 }
+#endif /* DISABLE_RAM_PLAYLIST */
 
 /* returns number of tracks in playlist (includes queued/inserted tracks) */
 int playlist_amount_ex(const struct playlist_info* playlist)
@@ -2160,7 +2169,9 @@ struct playlist_info* playlist_load(const char* dir, const char* file,
         current_playlist.started = false;
     }
 
+#ifndef DISABLE_RAM_PLAYLIST
     chunk_alloc_free(&playlist->name_chunk_buffer);
+#endif
 
     new_playlist_unlocked(playlist, dir, file);
 
@@ -3138,12 +3149,14 @@ const char* playlist_peek(int steps, char* buf, size_t buf_size)
         return NULL;
 
     temp_ptr = buf;
+#ifndef DISABLE_RAM_PLAYLIST
     bool control_file = playlist->indices[index] & PLAYLIST_INSERT_TYPE_MASK;
 
     if (playlist->flags & PLAYLIST_FLAG_DIRPLAY && !control_file)
     {
         return temp_ptr;
     }
+#endif
     /* remove bogus dirs from beginning of path
        (workaround for buggy playlist creation tools) */
     while (temp_ptr)
@@ -3431,7 +3444,9 @@ int playlist_resume(void)
                         {
                             playlist->flags |= PLAYLIST_FLAG_DIRPLAY;
                             //playlist->in_ram = true;
+#ifndef DISABLE_RAM_PLAYLIST
                             resume_directory(strp[1]);
+#endif
                         }
 
                         /* load the rest of the data */
