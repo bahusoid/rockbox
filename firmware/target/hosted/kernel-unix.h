@@ -28,6 +28,10 @@
 #define restore_irq(level) (void)level
 
 void wait_for_interrupt(void);
+#ifdef HOSTED_THREAD_CHECK
+/* Debug aid, see kernel-unix.c */
+void hosted_check_thread_context(const char *where);
+#endif
 void interrupt(void);
 
 #endif /* __KERNEL_UNIX_H__ */
