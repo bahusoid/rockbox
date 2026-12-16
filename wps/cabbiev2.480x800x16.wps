@@ -10,18 +10,24 @@
 #%xl(A,lock-240x320x16.bmp,11,0,2)
 #%xl(B,battery-240x320x16.bmp,46,0,10)
 %xl(C,volume-480x800x16.bmp,145,125,10)
-%xl(D,shuffle-480x800x16.bmp,240,133)
-%xl(E,repeat-480x800x16.bmp,343,121,4)
+%xl(D,shuffle-480x800x16.bmp,240,133,2)
+%xl(E,repeat-480x800x16.bmp,343,121,5)
 %xl(F,playmode-480x800x16.bmp,403,119,5)
 %xl(G,popup-480x800x16.bmp,0,0)
 %xl(H,rew-480x800x16.bmp,0,5)
 %xl(I,ff-480x800x16.bmp,70,5)
 %xl(vol,volumebar-480x800x16.bmp,0,0)
 %xl(volbd,volumebar-backdrop-480x800x16.bmp,0,0)
+%xl(npbar,nowplaying-480x800x16.bmp,25,0)
+%xl(pbbd,pb-backdrop-480x800x16.bmp,0,0)
 
 %Cl(0,0,480,340,c,c)
 %?C<%Vd(c)|%Vd(a)>
 %?vg(show_vol)<%?C<%Vd(d)|%Vd(b)>|%Vd(t)|%Vd(vol)>
+
+# "Now Playing" header - no AA
+%Vl(a,0,30,-,31,-)
+%xd(npbar)
 
 # track & next track info - no AA
 %Vl(a,0,102,-,220,-)
@@ -42,7 +48,6 @@
 # album art viewport
 #
 %Vl(c,0,30,480,340,-)
-%dr(0,0,-,40,585858,585858)
 %Cd
 # tap on the cover art for playlist
 %T(5,0,-,-,playlist)
@@ -61,7 +66,7 @@
 
 # progressbar and bottom icons
 %V(0,600,-,-,-)
-%pb(25,11,430,-,pb-480x800x16.bmp)
+%pb(25,11,430,31,pb-480x800x16.bmp,backdrop,pbbd)
 %T(25,0,430,50,progressbar)
 
 #%?mh<%xd(Aa)|%xd(Ab)>
@@ -70,12 +75,12 @@
 %?pv<%xd(Ca)|%xd(Cb)|%xd(Cc)|%xd(Cd)|%xd(Ce)|%xd(Cf)|%xd(Cg)|%xd(Ch)|%xd(Ci)|%xd(Cj)>
 %T(small_vol,145,125,88,60,none)
 #
-# shuffle
-%?ps<%xd(D)>
+# shuffle (frame 1: on, frame 2: off)
+%xd(D, %ps)
 %T(237,130,100,50,shuffle)
 #
-# repeat
-%xd(E, %mm, -1)
+# repeat (frame 1: off, then all/one/shuffle/ab)
+%xd(E, %mm)
 %T(340,121,50,70,repmode)
 #
 # playmode
