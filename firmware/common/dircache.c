@@ -42,7 +42,6 @@
 #include "linked_list.h"
 #include "crc32.h"
 
-//#define DIRCACHE_SKIP_EXFAT
 /**
  * Cache memory layout:
  * x - array of struct dircache_entry
@@ -110,6 +109,7 @@ struct sab
         int volatile      idx;       /* cache index of directory */
         int               *downp;    /* pointer to ce->down */
         int *volatile     prevp;     /* previous item accessed */
+        long              dircluster;/* first cluster of directory */
     } stack[];                       /* "recursion" stack */
 };
 
@@ -197,25 +197,6 @@ struct dircache_entry
 
 /* spare us some tedium */
 #define ENTRYSIZE   (sizeof (struct dircache_entry))
-
-#ifndef DISABLE_EXFAT
-/* dircache_entry packs directory location into bitfields; skip exFAT entries
- * that exceed these limits to avoid truncation and wrong entry updates. */
-static bool dircache_native_entry_fits(const struct file_base_info *infop)
-{
-    if (!fat_is_exfat(IF_MV_NONVOID(infop->fatfile.volume)))
-        return true;
-
-    return infop->fatfile.e.entry <= 0xffffu &&
-           infop->fatfile.e.entries <= 0x1fu;
-}
-#else
-static bool dircache_native_entry_fits(const struct file_base_info *infop)
-{
-    (void)infop;
-    return true;
-}
-#endif
 
 /* thread and kernel stuff */
 static struct event_queue dircache_queue SHAREDBSS_ATTR;
@@ -598,6 +579,19 @@ static struct dircache_entry * get_entry(int idx)
 
     return &dircache_runinfo.pentry[idx];
 }
+
+#ifdef DIRCACHE_NATIVE
+/**
+ * adding entries to a directory may change its first cluster value (exFAT
+ * drops its NoFatChain flag when it's no longer contiguous)
+ */
+static void sync_dir_firstcluster(const struct file_base_info *dirinfop)
+{
+    struct dircache_entry *ce = get_entry(dirinfop->dcfile.idx);
+    if (ce)
+        ce->firstcluster = dirinfop->fatfile.firstcluster;
+}
+#endif /* DIRCACHE_NATIVE */
 
 /**
  * return the index of the cache entry (0 if outside buffer)
@@ -1273,6 +1267,7 @@ static void sab_process_sub(struct sab *sabp)
         uncached_rewinddir_internal(infop);
 
         const long dircluster = streamp->infop->fatfile.firstcluster;
+        compp->dircluster = dircluster;
 
         /* first pass: read directory */
         while (1)
@@ -1298,14 +1293,6 @@ static void sab_process_sub(struct sab *sabp)
                     compp->prevp = downp; /* rewind list */
 
                 break;
-            }
-
-            if (!dircache_native_entry_fits(infop))
-            {
-                /* Keep serving this directory through read-through mode for
-                 * entries that cannot be represented by the cache bitfields. */
-                establish_frontier(compp->idx, FRONTIER_ZONED);
-                continue;
             }
 
             struct dircache_entry *ce;
@@ -1405,17 +1392,11 @@ static void sab_process_sub(struct sab *sabp)
         /* set up info for next open
          * IF_MV: "volume" was set when scan began */
         infop->fatfile.firstcluster = ce->firstcluster;
-        infop->fatfile.dircluster   = dircluster;
+        infop->fatfile.dircluster   = compp->dircluster;
         infop->fatfile.e.entry      = ce->direntry;
         infop->fatfile.e.entries    = ce->direntries;
         infop->dcfile.idx           = idx;
         infop->dcfile.serialnum     = ce->serialnum;
-#ifndef DISABLE_EXFAT
-        /* Restore exFAT stream info (nofat flag, filesize) that was not
-         * stored in the cache entry; needed before fat_readwrite on this
-         * directory's stream. No-op on FAT32 volumes. */
-        fat_file_exfat_refresh(&infop->fatfile);
-#endif
     } /* end while */
 }
 
@@ -1880,14 +1861,7 @@ static void build_volumes(void)
            "ready" volumes */
         if (dcvolp->status == DIRCACHE_READY)
             continue;
-#if defined(DIRCACHE_SKIP_EXFAT) && !defined(DISABLE_EXFAT)
-        /* Skip exFAT partitions */
-        if (fat_is_exfat(IF_MV(i)))
-        {
-            dcvolp->status = DIRCACHE_READY;
-            continue;
-        }
-#endif
+
         /* measure how long it takes to build the cache for each volume */
         if (!dcvolp->serialnum)
             dcvolp->serialnum = next_serialnum();
@@ -2363,6 +2337,10 @@ void dircache_fileop_create(struct file_base_info *dirinfop,
         return;
     }
 
+#ifdef DIRCACHE_NATIVE
+    sync_dir_firstcluster(dirinfop);
+#endif
+
     struct dircache_entry *ce;
     int idx = create_entry(basename, &ce);
     if (idx <= 0)
@@ -2373,14 +2351,6 @@ void dircache_fileop_create(struct file_base_info *dirinfop,
     }
 
     struct file_base_info *infop = &bindp->info;
-
-#ifdef DIRCACHE_NATIVE
-    if (!dircache_native_entry_fits(infop))
-    {
-        establish_frontier(dirinfop->dcfile.idx, FRONTIER_ZONED);
-        return;
-    }
-#endif
 
 #ifdef DIRCACHE_NATIVE
     ce->firstcluster = infop->fatfile.firstcluster;
@@ -2449,6 +2419,10 @@ void dircache_fileop_rename(struct file_base_info *dirinfop,
         return;
     }
 
+#ifdef DIRCACHE_NATIVE
+    sync_dir_firstcluster(dirinfop);
+#endif
+
     if (!bindp->info.dcfile.serialnum)
     {
         /* binding not resolved on the old file but it's going into a resolved
@@ -2457,16 +2431,6 @@ void dircache_fileop_rename(struct file_base_info *dirinfop,
         establish_frontier(dirinfop->dcfile.idx, FRONTIER_ZONED);
         return;
     }
-
-#ifdef DIRCACHE_NATIVE
-    if (!dircache_native_entry_fits(&bindp->info))
-    {
-        /* Entry location cannot be represented safely in dircache. */
-        free_file_entry(&bindp->info);
-        establish_frontier(dirinfop->dcfile.idx, FRONTIER_ZONED);
-        return;
-    }
-#endif
 
     /* unlink the entry but keep it; it needs to be re-sorted since the
        underlying FS probably changed the order */
