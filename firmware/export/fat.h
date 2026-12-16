@@ -98,10 +98,6 @@ struct fat_dirscan_info
 {
     unsigned int entry;         /* short dir entry index in parent */
     unsigned int entries;       /* number of dir entries used */
-#ifndef DISABLE_EXFAT
-    bool exfat_nofat_chain;     /* exFAT: file uses contiguous allocation,
-                                   no FAT chain (GeneralSecondaryFlags bit 1) */
-#endif
 };
 
 #define FAT_FILE_RW_VAL  (0ul - 1ul)
@@ -116,10 +112,8 @@ struct fat_file
     long   dircluster;          /* first cluster of parent directory */
     struct fat_dirscan_info e;  /* entry information */
 #ifndef DISABLE_EXFAT
-    /* exFAT-only: cached stream info (populated on open or first access).
-     * exfat_filesize == 0 is both ''empty'' and ''unknown''; this is safe
-     * because a nofat file with firstcluster != 0 is guaranteed non-empty. */
-    uint32_t exfat_filesize;    /* file size from stream entry */
+    uint32_t exfat_filesize;    /* exFAT NoFatChain file: length of its run
+                                   in bytes, 0 = not known yet */
 #endif
 };
 
@@ -183,10 +177,6 @@ void fat_rewinddir(struct fat_dirscan_info *scan);
 
 /** Mounting and unmounting functions **/
 bool fat_ismounted(IF_MV_NONVOID(int volume));
-#ifndef DISABLE_EXFAT
-bool fat_is_exfat(IF_MV_NONVOID(int volume));
-void fat_file_exfat_refresh(struct fat_file *file);
-#endif
 int fat_mount(IF_MV(int volume,) IF_MD(int drive,) unsigned long startsector);
 int fat_unmount(IF_MV_NONVOID(int volume));
 

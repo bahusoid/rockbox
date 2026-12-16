@@ -174,15 +174,13 @@ union raw_dirent
 #define DIR_ENTRY_SIZE              32
 #define FAT_BAD_MARK                0x0ffffff7
 #define FAT_EOF_MARK                0x0ffffff8
-#ifndef DISABLE_EXFAT
-#define EXFAT_EOF_MARK              0xfffffff8
-#endif
 #define FAT16_BAD_MARK              0xfff7
 #define FAT16_EOF_MARK              0xfff8
 
 #ifndef DISABLE_EXFAT
+#define EXFAT_EOF_MARK              0xffffffff
+
 /* exFAT boot sector offsets */
-#define EXFAT_PARTOFF               64
 #define EXFAT_VOLLEN                72
 #define EXFAT_FATOFF                80
 #define EXFAT_FATLENGTH             84
@@ -192,19 +190,42 @@ union raw_dirent
 #define EXFAT_BYTES_PER_SEC_SHIFT   108
 #define EXFAT_SEC_PER_CLUS_SHIFT    109
 #define EXFAT_NUMFATS               110
-#define EXFAT_PERCENT_INUSE         112
 
 /* exFAT directory entry types */
-#define EXFAT_ENTRY_FILE            0x85
+#define EXFAT_ENTRY_INUSE           0x80
 #define EXFAT_ENTRY_BITMAP          0x81
+#define EXFAT_ENTRY_FILE            0x85
 #define EXFAT_ENTRY_STREAM          0xc0
 #define EXFAT_ENTRY_FILENAME        0xc1
 
-#define EXFAT_STREAM_ALLOCATION_POSSIBLE 0x01
-#define EXFAT_STREAM_NO_FATCHAIN    0x02
-#endif
+#define EXFAT_NAME_CHARS            15  /* UTF-16 units per name entry */
 
-/* entries is always a plain count; the nofat flag lives in e.exfat_nofat_chain */
+/* stream extension GeneralSecondaryFlags */
+#define EXFAT_STREAM_ALLOC_POSSIBLE 0x01
+#define EXFAT_STREAM_NO_FATCHAIN    0x02
+
+/* Flag in fat_file.firstcluster (and so in .dircluster of its children and
+   in dircache entries): the file is NoFatChain, a contiguous run of clusters
+   whose FAT entries are undefined. Cluster numbers are below this bit. */
+#define EXFAT_NOFAT                 0x40000000
+#endif /* DISABLE_EXFAT */
+
+/* strip flags from a cluster number (FAT16 root dir clusters are < 0) */
+static inline long clusnum(long cluster)
+{
+#ifndef DISABLE_EXFAT
+    if (cluster > 0)
+        cluster &= ~EXFAT_NOFAT;
+#endif
+    return cluster;
+}
+
+#ifndef DISABLE_EXFAT
+static inline bool is_nofat(long cluster)
+{
+    return cluster > 0 && (cluster & EXFAT_NOFAT);
+}
+#endif
 
 struct fsinfo
 {
@@ -243,16 +264,6 @@ struct bpb;
 static void update_fsinfo32(struct bpb *fat_bpb);
 static long get_next_cluster32(struct bpb *fat_bpb, long startcluster);
 static FORCE_INLINE unsigned long fat_eof_mark(const struct bpb *fat_bpb);
-#ifndef DISABLE_EXFAT
-static inline unsigned int exfat_entry_count(const struct fat_file *file);
-static inline unsigned int exfat_first_entry(const struct fat_file *file);
-static bool exfat_file_has_nofat_chain(const struct bpb *fat_bpb,
-                                       const struct fat_file *file);
-#endif
-static unsigned char *ucs2_to_utf8(const uint16_t *ucs, unsigned int len,
-                                   unsigned char *out);
-static unsigned int utf8_to_ucs2(const unsigned char *name,
-                                 uint16_t *ucs, unsigned int maxlen);
 static unsigned long cluster2sec(struct bpb *fat_bpb, long cluster);
 static union raw_dirent * cache_direntry(struct bpb *fat_bpb,
                                          struct fat_filestr *filestr,
@@ -284,9 +295,7 @@ static struct bpb
     unsigned long bpb_fsinfo;
 
 #ifndef DISABLE_EXFAT
-    /* exFAT-specific system files */
-    long          exfat_bitmap_clus;
-    uint64_t      exfat_bitmap_size;
+    unsigned long exfat_bitmap_sec; /* first sector of allocation bitmap */
 #endif
 
     /* variables for internal use */
@@ -387,81 +396,6 @@ struct fatlong_parse_state
     uint8_t chksum;
 };
 
-#ifndef DISABLE_EXFAT
-static int exfat_update_set_checksum(struct bpb *fat_bpb,
-                                     struct fat_filestr *parentstr,
-                                     unsigned int first,
-                                     unsigned int entries);
-#endif
-
-#ifndef DISABLE_EXFAT
-static int exfat_set_nofat_flag(struct bpb *fat_bpb,
-                                struct fat_file *file, bool nofat)
-{
-    if (!fat_bpb->is_exfat || !file->dircluster)
-        return 0;
-
-    struct fat_file parent;
-    fat_open_internal(IF_MV(file->volume,) file->dircluster, &parent);
-
-    struct fat_filestr parentstr;
-    fat_filestr_init(&parentstr, &parent);
-
-    unsigned int first = exfat_first_entry(file);
-
-    dc_lock_cache();
-    union raw_dirent *sent = cache_direntry(fat_bpb, &parentstr, first + 1);
-    if (!sent || sent->data[0] != EXFAT_ENTRY_STREAM)
-    {
-        dc_unlock_cache();
-        return -1;
-    }
-
-    if (nofat)
-        sent->data[1] |= EXFAT_STREAM_NO_FATCHAIN;
-    else
-        sent->data[1] &= ~EXFAT_STREAM_NO_FATCHAIN;
-
-    sent->data[1] |= EXFAT_STREAM_ALLOCATION_POSSIBLE;
-
-    dc_dirty_buf(sent);
-
-    if (exfat_update_set_checksum(fat_bpb, &parentstr, first,
-                                  exfat_entry_count(file)) < 0)
-    {
-        dc_unlock_cache();
-        return -1;
-    }
-
-    dc_unlock_cache();
-
-    /* Keep the per-instance fast-path flag in sync. */
-    file->e.exfat_nofat_chain = nofat;
-
-    return 0;
-}
-#endif /* DISABLE_EXFAT */
-
-#ifndef DISABLE_EXFAT
-static unsigned long exfat_allocated_clusters(struct bpb *fat_bpb,
-                                              const struct fat_file *file,
-                                              long upto_cluster)
-{
-    unsigned long clussize = fat_bpb->bpb_secperclus * LOG_SECTOR_SIZE(fat_bpb);
-    uint32_t size = file->exfat_filesize;
-    unsigned long by_size = size ? (size + clussize - 1) / clussize : 0;
-    unsigned long by_pos = 0;
-
-    if (file->firstcluster)
-        by_size = MAX(by_size, 1);
-
-    if (upto_cluster >= file->firstcluster)
-        by_pos = (unsigned long)(upto_cluster - file->firstcluster + 1);
-
-    return MAX(by_size, by_pos);
-}
-#endif /* DISABLE_EXFAT */
-
 static void cache_commit(struct bpb *fat_bpb)
 {
     dc_lock_cache();
@@ -550,33 +484,6 @@ static void raw_dirent_set_fstclus(union raw_dirent *ent, long fstclus)
     ent->fstcluslo = htole16(fstclus & 0xffff);
 }
 
-#ifndef DISABLE_EXFAT
-static bool is_exfat_volume(const uint8_t *buf)
-{
-    return !memcmp(&buf[BS_OEMNAME], "EXFAT   ", 8);
-}
-
-static bool exfat_file_has_nofat_chain(const struct bpb *fat_bpb,
-                                       const struct fat_file *file)
-{
-    if (!fat_bpb->is_exfat)
-        return false;
-
-    /* exfat_nofat_chain is set in e by exfat_readdir (fresh scan)
-     * and by exfat_load_stream_info (lazy/eager load via fat_open). */
-    return file->e.exfat_nofat_chain;
-}
-
-static inline long exfat_next_contig_cluster(const struct bpb *fat_bpb,
-                                             long cluster)
-{
-    if (cluster >= (long)fat_bpb->dataclusters + 1)
-        return 0;
-
-    return cluster + 1;
-}
-#endif /* DISABLE_EXFAT */
-
 static unsigned long fat_eof_mark(const struct bpb *fat_bpb)
 {
 #ifndef DISABLE_EXFAT
@@ -586,146 +493,6 @@ static unsigned long fat_eof_mark(const struct bpb *fat_bpb)
     return FAT_EOF_MARK;
 #endif
 }
-
-#ifndef DISABLE_EXFAT
-/* Reads the exFAT stream entry for file and stores the result directly in
- * file->exfat_filesize and file->e.exfat_nofat_chain. */
-static int exfat_load_stream_info(struct bpb *fat_bpb, struct fat_file *file)
-{
-    if (!fat_bpb->is_exfat || !file->dircluster || exfat_entry_count(file) < 2)
-        return -1;
-
-    struct fat_file parent;
-    fat_open_internal(IF_MV(file->volume,) file->dircluster, &parent);
-
-    struct fat_filestr parentstr;
-    fat_filestr_init(&parentstr, &parent);
-
-    unsigned int first = exfat_first_entry(file);
-
-    dc_lock_cache();
-    union raw_dirent *sent = cache_direntry(fat_bpb, &parentstr, first + 1);
-    if (!sent || sent->data[0] != EXFAT_ENTRY_STREAM)
-    {
-        dc_unlock_cache();
-        return -1;
-    }
-
-    bool nofat = !!(sent->data[1] & EXFAT_STREAM_NO_FATCHAIN);
-    uint32_t size = BYTES2INT32(sent->data, 24);
-    dc_unlock_cache();
-
-    file->exfat_filesize = size;
-    file->e.exfat_nofat_chain = nofat;
-
-    return 0;
-}
-
-static int exfat_bitmap_read(struct bpb *fat_bpb, unsigned long cluster,
-                             uint8_t **byte_out, uint8_t **sector_out,
-                             uint8_t *mask_out)
-{
-    if (cluster < 2 || cluster > fat_bpb->dataclusters + 1 ||
-        fat_bpb->exfat_bitmap_clus < 2)
-    {
-        return -1;
-    }
-
-    unsigned long bit = cluster - 2;
-    unsigned long byte = bit >> 3;
-
-    if (byte >= fat_bpb->exfat_bitmap_size)
-        return -2;
-
-    unsigned long sec = byte / LOG_SECTOR_SIZE(fat_bpb);
-    unsigned long sec_off = byte % LOG_SECTOR_SIZE(fat_bpb);
-    unsigned long start = cluster2sec(fat_bpb, fat_bpb->exfat_bitmap_clus);
-    if (!start)
-        return -3;
-
-    uint8_t *secbuf = cache_sector(fat_bpb, start + sec);
-    if (!secbuf)
-        return -4;
-
-    *byte_out = &secbuf[sec_off];
-    *sector_out = secbuf;
-    *mask_out = 1u << (bit & 7);
-    return 0;
-}
-
-static int exfat_bitmap_set(struct bpb *fat_bpb, unsigned long cluster,
-                            bool allocated)
-{
-    uint8_t *bytep;
-    uint8_t *sectorp;
-    uint8_t mask;
-    int rc = exfat_bitmap_read(fat_bpb, cluster, &bytep, &sectorp, &mask);
-    if (rc < 0)
-        return rc;
-
-    bool was_alloc = !!(*bytep & mask);
-
-    if (allocated != was_alloc)
-    {
-        if (allocated)
-        {
-            *bytep |= mask;
-            if (fat_bpb->fsinfo.freecount > 0)
-                fat_bpb->fsinfo.freecount--;
-        }
-        else
-        {
-            *bytep &= ~mask;
-            fat_bpb->fsinfo.freecount++;
-        }
-        dc_dirty_buf(sectorp);
-    }
-
-    return 0;
-}
-
-static int exfat_find_bitmap(struct bpb *fat_bpb)
-{
-    long cluster = fat_bpb->bpb_rootclus;
-    unsigned long max_entries = MAX_DIRENTRIES;
-
-    while (cluster && max_entries)
-    {
-        unsigned long sec = cluster2sec(fat_bpb, cluster);
-        if (!sec)
-            return -1;
-
-        for (unsigned long s = 0; s < fat_bpb->bpb_secperclus && max_entries;
-             s++)
-        {
-            union raw_dirent *ent = cache_sector(fat_bpb, sec + s);
-            if (!ent)
-                return -2;
-
-            for (unsigned int i = 0; i < DIR_ENTRIES_PER_SECTOR && max_entries;
-                 i++, max_entries--)
-            {
-                uint8_t type = ent[i].data[0];
-                if (type == 0x00)
-                    return -3;
-
-                if (type == EXFAT_ENTRY_BITMAP)
-                {
-                    fat_bpb->exfat_bitmap_clus = BYTES2INT32(ent[i].data, 20);
-                    fat_bpb->exfat_bitmap_size = BYTES2INT32(ent[i].data, 24);
-                    fat_bpb->exfat_bitmap_size |=
-                        ((uint64_t)BYTES2INT32(ent[i].data, 28) << 32);
-                    return (fat_bpb->exfat_bitmap_clus >= 2) ? 0 : -4;
-                }
-            }
-        }
-
-        cluster = get_next_cluster32(fat_bpb, cluster);
-    }
-
-    return -5;
-}
-#endif /* DISABLE_EXFAT */
 
 static int bpb_is_sane(struct bpb *fat_bpb)
 {
@@ -1325,6 +1092,137 @@ static void update_fsinfo32(struct bpb *fat_bpb)
     dc_dirty_buf(fsinfo);
 }
 
+#ifndef DISABLE_EXFAT
+/** exFAT allocation bitmap **/
+
+/* bitmap bits held by one sector */
+#define EXFAT_BITS_PER_SECTOR   (LOG_SECTOR_SIZE(fat_bpb) * 8)
+
+/* set or clear the allocation bit of a cluster */
+static int exfat_bitmap_set(struct bpb *fat_bpb, unsigned long cluster,
+                            bool alloc)
+{
+    unsigned long bit = cluster - 2;
+    if (bit >= fat_bpb->dataclusters)
+        return -1;
+
+    dc_lock_cache();
+
+    uint8_t *sec = cache_sector(fat_bpb, fat_bpb->exfat_bitmap_sec +
+                                         bit / EXFAT_BITS_PER_SECTOR);
+    if (!sec)
+    {
+        dc_unlock_cache();
+        return -2;
+    }
+
+    uint8_t *p = &sec[(bit / 8) % LOG_SECTOR_SIZE(fat_bpb)];
+    uint8_t mask = 1u << (bit % 8);
+
+    if (!(*p & mask) != !alloc)
+    {
+        *p ^= mask;
+        dc_dirty_buf(sec);
+
+        if (!alloc)
+            fat_bpb->fsinfo.freecount++;
+        else if (fat_bpb->fsinfo.freecount > 0)
+            fat_bpb->fsinfo.freecount--;
+    }
+
+    dc_unlock_cache();
+    return 0;
+}
+
+/* find a free cluster at or after startcluster, wrapping around */
+static long exfat_find_free_cluster(struct bpb *fat_bpb, long startcluster)
+{
+    const unsigned long total = fat_bpb->dataclusters;
+    const unsigned long nsec  = (total - 1) / EXFAT_BITS_PER_SECTOR + 1;
+    unsigned long bit = startcluster - 2;
+
+    if (bit >= total)
+        bit = 0;
+
+    unsigned long sec = bit / EXFAT_BITS_PER_SECTOR;
+    bit %= EXFAT_BITS_PER_SECTOR;
+
+    /* the first sector is visited twice to cover the part before 'bit' */
+    for (unsigned long i = 0; i <= nsec; i++)
+    {
+        const uint8_t *buf = cache_sector(fat_bpb,
+                                          fat_bpb->exfat_bitmap_sec + sec);
+        if (!buf)
+            break;
+
+        for (unsigned long b = bit / 8; b < LOG_SECTOR_SIZE(fat_bpb); b++)
+        {
+            unsigned int freebits = (uint8_t)~buf[b];
+            if (b == bit / 8)
+                freebits &= 0xffu << (bit % 8);
+
+            if (!freebits)
+                continue;
+
+            unsigned long c = (sec * LOG_SECTOR_SIZE(fat_bpb) + b) * 8 +
+                              find_first_set_bit(freebits);
+            if (c >= total)
+                break;
+
+            DEBUGF("%s(%lx) == %lx\n", __func__, startcluster, c + 2);
+            fat_bpb->fsinfo.nextfree = c + 2;
+            return c + 2;
+        }
+
+        bit = 0;
+        if (++sec >= nsec)
+            sec = 0;
+    }
+
+    DEBUGF("%s(%lx) == 0\n", __func__, startcluster);
+    return 0;
+}
+
+static void exfat_recalc_free(struct bpb *fat_bpb)
+{
+    const unsigned long total = fat_bpb->dataclusters;
+    unsigned long used = 0, bit = 0;
+
+    fat_bpb->fsinfo.nextfree = 0xffffffff;
+
+    for (unsigned long sec = 0; bit < total; sec++)
+    {
+        const uint8_t *buf = cache_sector(fat_bpb,
+                                          fat_bpb->exfat_bitmap_sec + sec);
+        if (!buf)
+            return;
+
+        for (unsigned long b = 0; b < LOG_SECTOR_SIZE(fat_bpb) && bit < total;
+             b++, bit += 8)
+        {
+            unsigned int valid = total - bit < 8 ?
+                                    (1u << (total - bit)) - 1 : 0xff;
+            unsigned int v = buf[b] & valid;
+
+            if (v == 0xff)
+            {
+                used += 8;
+                continue;
+            }
+
+            if (fat_bpb->fsinfo.nextfree == 0xffffffff)
+                fat_bpb->fsinfo.nextfree =
+                    bit + 2 + find_first_set_bit(~v & valid);
+
+            for (; v; v &= v - 1)
+                used++;
+        }
+    }
+
+    fat_bpb->fsinfo.freecount = total - used;
+}
+#endif /* DISABLE_EXFAT */
+
 static FORCE_INLINE uint32_t get_fat_entry(const struct bpb* fat_bpb, const uint32_t v)
 {
     const uint32_t value = letoh32(v);
@@ -1372,37 +1270,7 @@ static long find_free_cluster32(struct bpb *fat_bpb, long startcluster)
 {
 #ifndef DISABLE_EXFAT
     if (fat_bpb->is_exfat)
-    {
-        unsigned long first = startcluster < 2 ? 2 : (unsigned long)startcluster;
-        unsigned long last = fat_bpb->dataclusters + 1;
-
-        for (unsigned long pass = 0; pass < 2; pass++)
-        {
-            unsigned long begin = pass == 0 ? first : 2;
-            unsigned long end = pass == 0 ? last + 1 : first;
-
-            for (unsigned long c = begin; c < end; c++)
-            {
-                uint8_t *bytep;
-                uint8_t *sectorp;
-                uint8_t mask;
-                int rc = exfat_bitmap_read(fat_bpb, c, &bytep, &sectorp, &mask);
-                if (rc < 0)
-                    return 0;
-
-                if (*bytep & mask)
-                    continue;
-
-                (void)sectorp;
-                fat_bpb->fsinfo.nextfree = c;
-                DEBUGF("%s(%lx) == %lx\n", __func__, startcluster, c);
-                return c;
-            }
-        }
-
-        DEBUGF("%s(%lx) == 0\n", __func__, startcluster);
-        return 0;
-    }
+        return exfat_find_free_cluster(fat_bpb, startcluster);
 #endif
 
     unsigned long entry = startcluster;
@@ -1445,7 +1313,6 @@ static long find_free_cluster32(struct bpb *fat_bpb, long startcluster)
 static int update_fat_entry32(struct bpb *fat_bpb, unsigned long entry,
                               unsigned long val)
 {
-    int rc;
     unsigned long sector = entry / CLUSTERS_PER_FAT_SECTOR;
     unsigned long offset = entry % CLUSTERS_PER_FAT_SECTOR;
 
@@ -1459,6 +1326,15 @@ static int update_fat_entry32(struct bpb *fat_bpb, unsigned long entry,
 
     dc_lock_cache();
 
+#ifndef DISABLE_EXFAT
+    /* exFAT: allocation is tracked by the bitmap; keep it in step */
+    if (fat_bpb->is_exfat && exfat_bitmap_set(fat_bpb, entry, val != 0) < 0)
+    {
+        dc_unlock_cache();
+        return -1;
+    }
+#endif
+
     uint32_t *sec = cache_sector(fat_bpb, sector + fat_bpb->fatrgnstart);
     if (!sec)
     {
@@ -1468,55 +1344,31 @@ static int update_fat_entry32(struct bpb *fat_bpb, unsigned long entry,
     }
 
     uint32_t curval = letoh32(sec[offset]);
-#ifndef DISABLE_EXFAT
-    uint32_t curdata = fat_bpb->is_exfat ? curval : (curval & 0x0fffffff);
-
-    if (val)
-    {
-        /* being allocated */
-        if (!fat_bpb->is_exfat && !curdata && fat_bpb->fsinfo.freecount > 0)
-            fat_bpb->fsinfo.freecount--;
-    }
-    else
-    {
-        /* being freed */
-        if (!fat_bpb->is_exfat && curdata)
-            fat_bpb->fsinfo.freecount++;
-    }
-#else
-    uint32_t curdata = curval & 0x0fffffff;
-
-    if (val)
-    {
-        /* being allocated */
-        if (!curdata && fat_bpb->fsinfo.freecount > 0)
-            fat_bpb->fsinfo.freecount--;
-    }
-    else
-    {
-        /* being freed */
-        if (curdata)
-            fat_bpb->fsinfo.freecount++;
-    }
-#endif
-
-    DEBUGF("%lu free clusters\n", fat_bpb->fsinfo.freecount);
 
 #ifndef DISABLE_EXFAT
     if (fat_bpb->is_exfat)
-    {
-        rc = exfat_bitmap_set(fat_bpb, entry, val != 0);
-        if (rc < 0)
-        {
-            dc_unlock_cache();
-            return -1;
-        }
-
         sec[offset] = htole32(val);
-    }
     else
 #endif
+    {
+        if (val)
+        {
+            /* being allocated */
+            if (!(curval & 0x0fffffff) && fat_bpb->fsinfo.freecount > 0)
+                fat_bpb->fsinfo.freecount--;
+        }
+        else
+        {
+            /* being freed */
+            if (curval & 0x0fffffff)
+                fat_bpb->fsinfo.freecount++;
+        }
+
+        DEBUGF("%lu free clusters\n", fat_bpb->fsinfo.freecount);
+
         sec[offset] = htole32((curval & 0xf0000000) | (val & 0x0fffffff));
+    }
+
     dc_dirty_buf(sec);
 
     dc_unlock_cache();
@@ -1528,28 +1380,7 @@ static void fat_recalc_free_internal32(struct bpb *fat_bpb)
 #ifndef DISABLE_EXFAT
     if (fat_bpb->is_exfat)
     {
-        unsigned long free = 0;
-        fat_bpb->fsinfo.nextfree = 0xffffffff;
-
-        for (unsigned long c = 2; c <= fat_bpb->dataclusters + 1; c++)
-        {
-            uint8_t *bytep;
-            uint8_t *sectorp;
-            uint8_t mask;
-            int rc = exfat_bitmap_read(fat_bpb, c, &bytep, &sectorp, &mask);
-            if (rc < 0)
-                break;
-
-            (void)sectorp;
-            if (*bytep & mask)
-                continue;
-
-            free++;
-            if (fat_bpb->fsinfo.nextfree == 0xffffffff)
-                fat_bpb->fsinfo.nextfree = c;
-        }
-
-        fat_bpb->fsinfo.freecount = free;
+        exfat_recalc_free(fat_bpb);
         return;
     }
 #endif
@@ -1578,125 +1409,104 @@ static void fat_recalc_free_internal32(struct bpb *fat_bpb)
         }
     }
     fat_bpb->fsinfo.freecount = free;
-#ifndef DISABLE_EXFAT
-    if (!fat_bpb->is_exfat)
-#endif
-        update_fsinfo32(fat_bpb);
+    update_fsinfo32(fat_bpb);
 }
 
 #ifndef DISABLE_EXFAT
 static int mount_exfat_internal(struct bpb *fat_bpb, const uint8_t *buf)
 {
-    if (buf[EXFAT_BYTES_PER_SEC_SHIFT] < 9 ||
-        buf[EXFAT_BYTES_PER_SEC_SHIFT] > 12)
+    const unsigned int bps_shift = buf[EXFAT_BYTES_PER_SEC_SHIFT];
+    const unsigned int spc_shift = buf[EXFAT_SEC_PER_CLUS_SHIFT];
+
+    if (bps_shift < 9 || bps_shift > 12 || bps_shift + spc_shift > 25)
+        return -1;
+
+    const unsigned long bytes_per_sec = 1ul << bps_shift;
+    const unsigned long secmult = bytes_per_sec / LOG_SECTOR_SIZE(fat_bpb);
+    if (!secmult || bytes_per_sec % LOG_SECTOR_SIZE(fat_bpb))
+        return -2;
+
+    const uint32_t vol_len       = BYTES2INT32(buf, EXFAT_VOLLEN);
+    const uint32_t fat_offset    = BYTES2INT32(buf, EXFAT_FATOFF);
+    const uint32_t fat_length    = BYTES2INT32(buf, EXFAT_FATLENGTH);
+    const uint32_t cluster_heap  = BYTES2INT32(buf, EXFAT_CLUSTER_HEAP_OFF);
+    const uint32_t cluster_count = BYTES2INT32(buf, EXFAT_CLUSTER_COUNT);
+    const uint32_t root_cluster  = BYTES2INT32(buf, EXFAT_ROOTCLUSTER);
+
+    if (BYTES2INT32(buf, EXFAT_VOLLEN + 4) || vol_len > (unsigned long)-1 / secmult)
     {
-        DEBUGF("%s() - Invalid exFAT bytes/sector shift %u\n",
-               __func__, buf[EXFAT_BYTES_PER_SEC_SHIFT]);
+        DEBUGF("%s() - exFAT volume too large\n", __func__);
         return -3;
     }
 
-    uint32_t bytes_per_sec = 1u << buf[EXFAT_BYTES_PER_SEC_SHIFT];
-    if (bytes_per_sec % LOG_SECTOR_SIZE(fat_bpb))
-    {
-        DEBUGF("%s() - exFAT sector size mismatch (%lu)\n",
-               __func__, (unsigned long)bytes_per_sec);
+    if (!fat_length || !cluster_count || cluster_count >= EXFAT_NOFAT - 2 ||
+        root_cluster < 2 || root_cluster > cluster_count + 1 ||
+        BYTES2INT16(buf, BPB_LAST_WORD) != 0xaa55)
         return -4;
-    }
 
-    unsigned long secmult = bytes_per_sec / LOG_SECTOR_SIZE(fat_bpb);
-    if (!secmult)
-        return -5;
-
-    if (buf[EXFAT_SEC_PER_CLUS_SHIFT] > 25)
-    {
-        DEBUGF("%s() - Invalid exFAT sec/clus shift %u\n",
-               __func__, buf[EXFAT_SEC_PER_CLUS_SHIFT]);
-        return -6;
-    }
-
-    uint32_t sec_per_clus = 1u << buf[EXFAT_SEC_PER_CLUS_SHIFT];
-    uint32_t fat_offset = BYTES2INT32(buf, EXFAT_FATOFF);
-    uint32_t fat_length = BYTES2INT32(buf, EXFAT_FATLENGTH);
-    uint32_t cluster_heap = BYTES2INT32(buf, EXFAT_CLUSTER_HEAP_OFF);
-    uint32_t cluster_count = BYTES2INT32(buf, EXFAT_CLUSTER_COUNT);
-    uint32_t root_cluster = BYTES2INT32(buf, EXFAT_ROOTCLUSTER);
-    uint32_t vol_len_lo = BYTES2INT32(buf, EXFAT_VOLLEN + 0);
-    uint32_t vol_len_hi = BYTES2INT32(buf, EXFAT_VOLLEN + 4);
-
-    if (!fat_length || !cluster_count || root_cluster < 2)
-        return -7;
-
-    if (vol_len_hi != 0)
-    {
-        DEBUGF("%s() - exFAT volume too large for this build\n", __func__);
-        return -8;
-    }
-
-    fat_bpb->bpb_bytspersec = bytes_per_sec;
-    fat_bpb->bpb_secperclus = secmult * sec_per_clus;
-    fat_bpb->bpb_numfats = buf[EXFAT_NUMFATS];
-    fat_bpb->bpb_media = 0xf8;
-    fat_bpb->bpb_fatsz16 = 0;
-    fat_bpb->bpb_fatsz32 = secmult * fat_length;
-    fat_bpb->bpb_totsec16 = 0;
-    fat_bpb->bpb_totsec32 = secmult * vol_len_lo;
-    fat_bpb->last_word = BYTES2INT16(buf, BPB_LAST_WORD);
-
-    fat_bpb->fatsize = secmult * fat_length;
-    fat_bpb->fatrgnstart = secmult * fat_offset;
-    fat_bpb->fatrgnend = fat_bpb->fatrgnstart + fat_bpb->fatsize;
+    fat_bpb->bpb_bytspersec  = bytes_per_sec;
+    fat_bpb->bpb_secperclus  = secmult << spc_shift;
+    /* only the first FAT is used (the second one only exists in TexFAT) */
+    fat_bpb->bpb_numfats     = 1;
+    fat_bpb->fatsize         = secmult * fat_length;
+    fat_bpb->fatrgnstart     = secmult * fat_offset;
+    fat_bpb->fatrgnend       = fat_bpb->fatrgnstart + fat_bpb->fatsize;
     fat_bpb->firstdatasector = secmult * cluster_heap;
-    fat_bpb->totalsectors = secmult * vol_len_lo;
-    fat_bpb->dataclusters = cluster_count;
-    fat_bpb->bpb_rootclus = root_cluster;
-    fat_bpb->rootdirsector = cluster2sec(fat_bpb, fat_bpb->bpb_rootclus);
-
-    fat_bpb->bpb_rsvdseccnt = fat_bpb->fatrgnstart;
-    fat_bpb->bpb_fsinfo = 0;
-    fat_bpb->exfat_bitmap_clus = 0;
-    fat_bpb->exfat_bitmap_size = 0;
-    fat_bpb->fsinfo.nextfree = 2;
-
-    uint8_t percent_in_use = buf[EXFAT_PERCENT_INUSE];
-    if (percent_in_use <= 100)
-        fat_bpb->fsinfo.freecount =
-            (fat_bpb->dataclusters * (100 - percent_in_use)) / 100;
-    else
-        fat_bpb->fsinfo.freecount = 0xffffffff;
-
-    if (fat_bpb->last_word != 0xaa55)
-        return -9;
-
+    fat_bpb->totalsectors    = secmult * vol_len;
+    fat_bpb->dataclusters    = cluster_count;
+    fat_bpb->bpb_rootclus    = root_cluster;
+    fat_bpb->rootdirsector   = cluster2sec(fat_bpb, root_cluster);
+    /* computed from the bitmap once mounted */
+    fat_bpb->fsinfo.freecount = 0xffffffff;
+    fat_bpb->fsinfo.nextfree  = 0xffffffff;
     fat_bpb->is_exfat = true;
 #ifdef HAVE_FAT16SUPPORT
     fat_bpb->is_fat16 = false;
 #endif
-    return 0;
-}
-#endif /* DISABLE_EXFAT */
 
-#ifndef DISABLE_EXFAT
-static int exfat_materialize_chain(struct bpb *fat_bpb,
-                                   struct fat_file *file,
-                                   long upto_cluster)
-{
-    if (!exfat_file_has_nofat_chain(fat_bpb, file) || !file->firstcluster)
-        return 0;
-
-    unsigned long count = exfat_allocated_clusters(fat_bpb, file, upto_cluster);
-    if (!count)
-        return 0;
-
-    for (unsigned long i = 0; i < count; i++)
+    /* find the allocation bitmap entry in the root directory */
+    for (long cluster = root_cluster; cluster;
+         cluster = get_next_cluster32(fat_bpb, cluster))
     {
-        unsigned long c = file->firstcluster + i;
-        unsigned long n = (i + 1 < count) ? c + 1 : fat_eof_mark(fat_bpb);
-        int rc = update_fat_entry(fat_bpb, c, n);
-        if (rc < 0)
-            return rc;
+        unsigned long sec = cluster2sec(fat_bpb, cluster);
+
+        for (unsigned long s = 0; s < fat_bpb->bpb_secperclus; s++)
+        {
+            const union raw_dirent *ent = cache_sector(fat_bpb, sec + s);
+            if (!ent)
+                return -5;
+
+            for (unsigned int i = 0; i < DIR_ENTRIES_PER_SECTOR; i++, ent++)
+            {
+                if (ent->data[0] == 0x00)
+                    return -6; /* end of directory */
+
+                if (ent->data[0] != EXFAT_ENTRY_BITMAP)
+                    continue;
+
+                /* the bitmap must cover all clusters and be contiguous */
+                long bmclus = BYTES2INT32(ent->data, 20);
+                uint32_t bmsize = BYTES2INT32(ent->data, 24);
+
+                if (bmsize < (cluster_count + 7) / 8 ||
+                    !(fat_bpb->exfat_bitmap_sec = cluster2sec(fat_bpb, bmclus)))
+                    return -7;
+
+                unsigned long clusters = (bmsize - 1) /
+                    (fat_bpb->bpb_secperclus * LOG_SECTOR_SIZE(fat_bpb));
+
+                for (; clusters; clusters--, bmclus++)
+                {
+                    if (get_next_cluster32(fat_bpb, bmclus) != bmclus + 1)
+                        return -8;
+                }
+
+                return 0;
+            }
+        }
     }
 
-    return exfat_set_nofat_flag(fat_bpb, file, false);
+    return -9;
 }
 #endif /* DISABLE_EXFAT */
 
@@ -1721,18 +1531,13 @@ static int fat_mount_internal(struct bpb *fat_bpb)
 
 #ifndef DISABLE_EXFAT
     fat_bpb->is_exfat = false;
-    if (is_exfat_volume(buf))
+    if (!memcmp(&buf[BS_OEMNAME], "EXFAT   ", 8))
     {
         rc = mount_exfat_internal(fat_bpb, buf);
         if (rc < 0)
-            FAT_ERROR(rc * 10 - 3);
-
-        rc = exfat_find_bitmap(fat_bpb);
-        if (rc < 0)
         {
-            DEBUGF("%s() - exFAT allocation bitmap missing (%d)\n",
-                   __func__, rc);
-            FAT_ERROR(rc * 10 - 4);
+            DEBUGF("%s() - exFAT mount failed (%d)\n", __func__, rc);
+            FAT_ERROR(rc * 10 - 3);
         }
 
 #ifdef HAVE_FAT16SUPPORT
@@ -1945,22 +1750,179 @@ static union raw_dirent * cache_direntry(struct bpb *fat_bpb,
     return ent;
 }
 
+static int free_cluster_chain(struct bpb *fat_bpb, long startcluster);
+
+#ifndef DISABLE_EXFAT
+static int exfat_update_entries(struct bpb *fat_bpb, struct fat_file *file,
+                                uint32_t size, bool update_time,
+                                struct fat_direntry *fatent);
+
+/** exFAT NoFatChain runs **/
+
+static inline unsigned long exfat_clussize(const struct bpb *fat_bpb)
+{
+    return fat_bpb->bpb_secperclus * LOG_SECTOR_SIZE(fat_bpb);
+}
+
+/* bytes held by n clusters (saturated) */
+static uint32_t exfat_clusters2size(const struct bpb *fat_bpb, unsigned long n)
+{
+    uint64_t size = (uint64_t)n * exfat_clussize(fat_bpb);
+    return size > 0xffffffff ? 0xffffffff : size;
+}
+
+static inline unsigned int exfat_first_entry(const struct fat_file *file)
+{
+    return file->e.entry - file->e.entries + 1;
+}
+
+/* reads the stream extension of a NoFatChain file for its length; it also
+   says if the file is still NoFatChain (it may have been chained since) */
+static void exfat_load_stream(struct bpb *fat_bpb, struct fat_file *file)
+{
+    uint32_t size = 1; /* unknown: assume a single cluster */
+
+    if (file->dircluster && file->e.entries >= 3)
+    {
+        struct fat_file parent;
+        struct fat_filestr parentstr;
+        fat_open_internal(IF_MV(file->volume,) file->dircluster, &parent);
+        fat_filestr_init(&parentstr, &parent);
+
+        dc_lock_cache();
+
+        const union raw_dirent *ent =
+            cache_direntry(fat_bpb, &parentstr, exfat_first_entry(file) + 1);
+
+        if (ent && ent->data[0] == EXFAT_ENTRY_STREAM &&
+            (long)BYTES2INT32(ent->data, 20) == clusnum(file->firstcluster))
+        {
+            if (!(ent->data[1] & EXFAT_STREAM_NO_FATCHAIN))
+                file->firstcluster = clusnum(file->firstcluster);
+
+            if (BYTES2INT32(ent->data, 28))
+                size = 0xffffffff;
+            else if (BYTES2INT32(ent->data, 24))
+                size = BYTES2INT32(ent->data, 24);
+        }
+
+        dc_unlock_cache();
+    }
+
+    file->exfat_filesize = size;
+}
+
+/* number of clusters of a NoFatChain file; 0 if it uses the FAT */
+static unsigned long exfat_run_clusters(struct bpb *fat_bpb,
+                                        struct fat_file *file)
+{
+    if (is_nofat(file->firstcluster) && !file->exfat_filesize)
+        exfat_load_stream(fat_bpb, file);
+
+    if (!is_nofat(file->firstcluster))
+        return 0;
+
+    return (file->exfat_filesize - 1) / exfat_clussize(fat_bpb) + 1;
+}
+
+/* write the FAT chain for the n clusters of a NoFatChain file, the last one
+   linking to 'next'; the file then is an ordinary chained one (its entry is
+   updated by the caller) */
+static int exfat_make_chain(struct bpb *fat_bpb, struct fat_file *file,
+                            unsigned long n, unsigned long next)
+{
+    unsigned long c = clusnum(file->firstcluster);
+
+    for (; n; n--, c++)
+    {
+        int rc = update_fat_entry(fat_bpb, c, n > 1 ? c + 1 : next);
+        if (rc < 0)
+            return rc;
+    }
+
+    file->firstcluster = clusnum(file->firstcluster);
+    return 0;
+}
+
+static int exfat_free_run(struct bpb *fat_bpb, unsigned long cluster,
+                          unsigned long n)
+{
+    for (; n; n--, cluster++)
+    {
+        if (exfat_bitmap_set(fat_bpb, cluster, false) < 0)
+            return -1;
+    }
+
+    return 1;
+}
+#endif /* DISABLE_EXFAT */
+
+/* returns the cluster after 'cluster', the clusternum'th of the file */
+static long file_next_cluster(struct bpb *fat_bpb, struct fat_file *file,
+                              long cluster, unsigned long clusternum)
+{
+#ifndef DISABLE_EXFAT
+    unsigned long n = exfat_run_clusters(fat_bpb, file);
+    if (n)
+        return clusternum + 1 < n ? cluster + 1 : 0;
+#else
+    (void)file; (void)clusternum;
+#endif
+    return get_next_cluster(fat_bpb, cluster);
+}
+
+/* frees all the clusters of a file */
+static int free_file_clusters(struct bpb *fat_bpb, struct fat_file *file)
+{
+#ifndef DISABLE_EXFAT
+    unsigned long n = exfat_run_clusters(fat_bpb, file);
+    if (n)
+        return exfat_free_run(fat_bpb, clusnum(file->firstcluster), n);
+#endif
+    return free_cluster_chain(fat_bpb, clusnum(file->firstcluster));
+}
+
+/* returns the cluster following oldcluster for writing, allocating it if
+   needed; with oldcluster == 0 the file's first cluster is allocated */
 static long next_write_cluster(struct bpb *fat_bpb,
                                struct fat_file *file,
                                long oldcluster)
 {
     DEBUGF("%s(old:%lx)\n", __func__, oldcluster);
 
-#ifndef DISABLE_EXFAT
-    if (oldcluster && exfat_file_has_nofat_chain(fat_bpb, file))
-    {
-        int rc = exfat_materialize_chain(fat_bpb, file, oldcluster);
-        if (rc < 0)
-            return 0;
-    }
-#endif
-
     long cluster = 0;
+
+#ifndef DISABLE_EXFAT
+    unsigned long n = oldcluster ? exfat_run_clusters(fat_bpb, file) : 0;
+    if (n)
+    {
+        unsigned long used = oldcluster - clusnum(file->firstcluster) + 1;
+        if (used < n)
+            return oldcluster + 1; /* within the allocated run */
+
+        dc_lock_cache();
+
+        cluster = find_free_cluster(fat_bpb, oldcluster + 1);
+        if (cluster == oldcluster + 1)
+        {
+            /* the run can just grow */
+            if (exfat_bitmap_set(fat_bpb, cluster, true) < 0)
+                cluster = 0;
+            else
+                file->exfat_filesize = exfat_clusters2size(fat_bpb, used + 1);
+        }
+        else if (cluster)
+        {
+            /* fragmented: switch to a FAT chain */
+            if (exfat_make_chain(fat_bpb, file, used, cluster) < 0 ||
+                update_fat_entry(fat_bpb, cluster, EXFAT_EOF_MARK) < 0)
+                cluster = 0;
+        }
+
+        dc_unlock_cache();
+        return cluster;
+    }
+#endif /* DISABLE_EXFAT */
 
     /* cluster already allocated? */
     if (oldcluster)
@@ -1986,15 +1948,31 @@ static long next_write_cluster(struct bpb *fat_bpb,
         {
             /* create the cluster chain */
             int rc = 0;
+            long firstcluster = cluster;
 
-            if (oldcluster)
-                rc = update_fat_entry(fat_bpb, oldcluster, cluster);
+        #ifndef DISABLE_EXFAT
+            if (!oldcluster && fat_bpb->is_exfat)
+            {
+                /* new exFAT files start as a NoFatChain run */
+                rc = exfat_bitmap_set(fat_bpb, cluster, true);
+                firstcluster |= EXFAT_NOFAT;
+                file->exfat_filesize = exfat_clussize(fat_bpb);
+            }
+            else
+        #endif
+            {
+                if (oldcluster)
+                    rc = update_fat_entry(fat_bpb, oldcluster, cluster);
 
-            if (rc >= 0)
-                rc = update_fat_entry(fat_bpb, cluster, fat_eof_mark(fat_bpb));
+                if (rc >= 0)
+                    rc = update_fat_entry(fat_bpb, cluster,
+                                          fat_eof_mark(fat_bpb));
+            }
 
             if (rc < 0)
                 cluster = 0;
+            else if (!oldcluster)
+                file->firstcluster = firstcluster;
         }
         else
         {
@@ -2055,14 +2033,24 @@ static int fat_extend_dir(struct bpb *fat_bpb, struct fat_filestr *dirstr)
         dc_unlock_cache();
     }
 
-    if (!dirstr->fatfilep->firstcluster)
-        dirstr->fatfilep->firstcluster = newcluster;
-
     dirstr->lastcluster = newcluster;
     dirstr->lastsector  = sector;
     dirstr->clusternum++;
     dirstr->sectornum   = sector - startsector;
     dirstr->eof         = false;
+
+#ifndef DISABLE_EXFAT
+    /* exFAT directories have a size in their entry (the root has none, a new
+       directory gets its entry later) */
+    if (fat_bpb->is_exfat && dirstr->fatfilep->dircluster)
+    {
+        rc = exfat_update_entries(fat_bpb, dirstr->fatfilep,
+                    exfat_clusters2size(fat_bpb, dirstr->clusternum + 1),
+                    false, NULL);
+        if (rc < 0)
+            FAT_ERROR(rc * 10 - 3);
+    }
+#endif
 
     rc = 0;
 fat_error:
@@ -2080,8 +2068,9 @@ static void fat_open_internal(IF_MV(int volume,) long startcluster,
     file->e.entry                = 0;
     file->e.entries              = 0;
 #ifndef DISABLE_EXFAT
-    file->e.exfat_nofat_chain    = false;
-    file->exfat_filesize         = 0;
+    /* a NoFatChain parent directory: its length isn't known here but the
+       entries looked for lie within it */
+    file->exfat_filesize         = is_nofat(startcluster) ? 0xffffffff : 0;
 #endif
 }
 
@@ -2334,172 +2323,224 @@ fat_error:
 }
 
 #ifndef DISABLE_EXFAT
-static inline unsigned int exfat_entry_count(const struct fat_file *file)
+/* runs of the exFAT up-case table above U+007F: chars first, first+1 (or +2)
+   ... are mapped to char+delta; bit 7 of the count marks steps of two */
+static const uint16_t exfat_upcase_first[118] =
 {
-    return file->e.entries;
-}
+    0x00e0, 0x00f8, 0x00ff, 0x0101, 0x0133, 0x013a, 0x014b, 0x017a, 0x0180,
+    0x0183, 0x0188, 0x018c, 0x0192, 0x0195, 0x0199, 0x019a, 0x019e, 0x01a1,
+    0x01a8, 0x01ad, 0x01b0, 0x01b4, 0x01b9, 0x01bd, 0x01bf, 0x01c6, 0x01c9,
+    0x01cc, 0x01ce, 0x01dd, 0x01df, 0x01f3, 0x01f5, 0x01f9, 0x0223, 0x023a,
+    0x023c, 0x023e, 0x0242, 0x0247, 0x0253, 0x0254, 0x0256, 0x0259, 0x025b,
+    0x0260, 0x0263, 0x0268, 0x0269, 0x026b, 0x026f, 0x0272, 0x0275, 0x027d,
+    0x0280, 0x0283, 0x0288, 0x0289, 0x028a, 0x028c, 0x0292, 0x037b, 0x03ac,
+    0x03ad, 0x03b1, 0x03c2, 0x03c3, 0x03cc, 0x03cd, 0x03d9, 0x03f2, 0x03f8,
+    0x03fb, 0x0430, 0x0450, 0x0461, 0x048b, 0x04c2, 0x04cf, 0x04d1, 0x0561,
+    0x1d7d, 0x1e01, 0x1ea1, 0x1f00, 0x1f10, 0x1f20, 0x1f30, 0x1f40, 0x1f51,
+    0x1f60, 0x1f70, 0x1f72, 0x1f76, 0x1f78, 0x1f7a, 0x1f7c, 0x1f80, 0x1f90,
+    0x1fa0, 0x1fb0, 0x1fb3, 0x1fcc, 0x1fd0, 0x1fe0, 0x1fe5, 0x1ffc, 0x214e,
+    0x2170, 0x2184, 0x24d0, 0x2c30, 0x2c61, 0x2c68, 0x2c76, 0x2c81, 0x2d00,
+    0xff41
+};
 
-static inline unsigned int exfat_first_entry(const struct fat_file *file)
+static const int16_t exfat_upcase_delta[118] =
 {
-    unsigned int count = exfat_entry_count(file);
-    return file->e.entry - count + 1;
-}
+    -32, -32, 121, -1, -1, -1, -1, -1, 195, -1, -1, -1, -1, 97, -1, 163, 130,
+    -1, -1, -1, -1, -1, -1, -1, 56, -2, -2, -2, -1, -79, -1, -2, -1, -1, -1,
+    10795, -1, 10792, -1, -1, -210, -206, -205, -202, -203, -205, -207, -209,
+    -211, 10743, -211, -213, -214, 10727, -218, -218, -218, -69, -217, -71,
+    -219, 130, -38, -37, -32, -31, -32, -64, -63, -1, 7, -1, -1, -32, -80, -1,
+    -1, -1, -15, -1, -48, 3814, -1, -1, 8, 8, 8, 8, 8, 8, 8, 74, 86, 100, 128,
+    112, 126, 8, 8, 8, 8, 9, -9, 8, 8, 7, -9, -28, -16, -1, -26, -48, -1, -1,
+    -1, -1, -7264, -32
+};
 
-/* Convert a UTF-8 string to a UCS-2/UTF-16 buffer.
- * Handles codepoints > U+FFFF as surrogate pairs when UNICODE32 is set.
- * Returns the number of uint16_t units written (may be > char count due to
- * surrogate pairs). */
-static unsigned int utf8_to_ucs2(const unsigned char *name,
-                                 uint16_t *ucs, unsigned int maxlen)
+static const uint8_t exfat_upcase_count[118] =
 {
-    unsigned int len = 0;
+    0x17, 0x07, 0x01, 0x98, 0x83, 0x88, 0x97, 0x83, 0x01, 0x82, 0x01, 0x01,
+    0x01, 0x01, 0x01, 0x01, 0x01, 0x83, 0x01, 0x01, 0x01, 0x82, 0x01, 0x01,
+    0x01, 0x01, 0x01, 0x01, 0x88, 0x01, 0x89, 0x01, 0x01, 0x94, 0x89, 0x01,
+    0x01, 0x01, 0x01, 0x85, 0x01, 0x01, 0x02, 0x01, 0x01, 0x01, 0x01, 0x01,
+    0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x02, 0x01,
+    0x01, 0x03, 0x01, 0x03, 0x11, 0x01, 0x09, 0x01, 0x02, 0x8c, 0x01, 0x01,
+    0x01, 0x20, 0x10, 0x91, 0x9b, 0x87, 0x01, 0xa2, 0x26, 0x01, 0xcb, 0xad,
+    0x08, 0x06, 0x08, 0x08, 0x06, 0x84, 0x08, 0x02, 0x04, 0x02, 0x02, 0x02,
+    0x02, 0x08, 0x08, 0x08, 0x02, 0x01, 0x01, 0x02, 0x02, 0x01, 0x01, 0x01,
+    0x10, 0x01, 0x1a, 0x2f, 0x01, 0x83, 0x01, 0xb2, 0x26, 0x1a
+};
 
-    while (*name && len < maxlen)
+/* up-cases like the up-case table recommended by the specification, which
+   is what formatters write */
+static unsigned int exfat_upcase(unsigned int c)
+{
+    if (c < 0x80)
+        return (c >= 'a' && c <= 'z') ? c - ('a' - 'A') : c;
+
+    for (unsigned int i = 0; i < ARRAYLEN(exfat_upcase_first); i++)
     {
-#ifdef UNICODE32
-        ucschar_t cp;
-        name = utf8decode(name, &cp);
+        if (c < exfat_upcase_first[i])
+            break;
 
-        if (cp < 0x10000)
-        {
-            ucs[len++] = cp;
-        }
-        else
-        {
-            if (len + 1 >= maxlen)
-                break;
+        unsigned int d = c - exfat_upcase_first[i];
+        unsigned int n = exfat_upcase_count[i];
 
-            cp -= 0x10000;
-            ucs[len++] = 0xd800 | ((cp >> 10) & 0x3ff);
-            ucs[len++] = 0xdc00 | (cp & 0x3ff);
+        if (n & 0x80)
+        {
+            if (d & 1)
+                continue;
+
+            d /= 2;
+            n &= 0x7f;
         }
-#else
-        name = utf8decode(name, &ucs[len++]);
-#endif
+
+        if (d < n)
+            return c + exfat_upcase_delta[i];
     }
 
-    return len;
+    return c;
 }
 
-/* Convert a UCS-2/UTF-16 buffer of known length to UTF-8.
- * Handles surrogate pairs when UNICODE32 is set.
- * Returns pointer past the last byte written, or NULL if
- * FAT_DIRENTRY_NAME_MAX would be exceeded. The caller writes '\0'. */
-static unsigned char *ucs2_to_utf8(const uint16_t *ucs, unsigned int len,
-                                   unsigned char *out)
-{
-    unsigned char * const base = out;
-    for (unsigned int i = 0; i < len; i++)
-    {
-        unsigned long ucc;
-#ifdef UNICODE32
-        uint16_t u = ucs[i];
-        if (u >= 0xd800 && u < 0xdc00 && i + 1 < len &&
-            ucs[i + 1] >= 0xdc00 && ucs[i + 1] < 0xe000)
-        {
-            ucc = 0x10000 + (((unsigned long)(u & 0x3ff) << 10) |
-                             (ucs[i + 1] & 0x3ff));
-            i++;
-        }
-        else
-#endif
-            ucc = ucs[i];
-
-        if ((out = utf8encode(ucc, out)) - base > FAT_DIRENTRY_NAME_MAX)
-            return NULL;
-    }
-    return out;
-}
-
-static uint16_t exfat_direntry_checksum_step(uint16_t csum, uint8_t value)
-{
-    return ((csum << 15) | (csum >> 1)) + value;
-}
-
-static uint16_t exfat_name_hash_from_ucs(const uint16_t *ucs,
-                                         unsigned int ucslen)
+static uint16_t exfat_name_hash(const uint16_t *ucs, unsigned int len)
 {
     uint16_t hash = 0;
 
-    for (unsigned int i = 0; i < ucslen; i++)
+    for (unsigned int i = 0; i < len; i++)
     {
-        uint16_t ch = ucs[i];
-
-        if (ch >= 'a' && ch <= 'z')
-            ch -= ('a' - 'A');
-
-        hash = exfat_direntry_checksum_step(hash, ch & 0xff);
-        hash = exfat_direntry_checksum_step(hash, (ch >> 8) & 0xff);
+        unsigned int c = exfat_upcase(ucs[i]);
+        hash = ((hash & 1) ? 0x8000 : 0) + (hash >> 1) + (c & 0xff);
+        hash = ((hash & 1) ? 0x8000 : 0) + (hash >> 1) + (c >> 8);
     }
 
     return hash;
 }
 
-static int exfat_update_set_checksum(struct bpb *fat_bpb,
-                                     struct fat_filestr *parentstr,
-                                     unsigned int first,
-                                     unsigned int entries)
+/* converts UTF-8 to UTF-16; returns the length or 0 if the name is too long
+   for maxlen */
+static unsigned int utf8_to_ucs2(const unsigned char *name,
+                                 uint16_t *ucs, unsigned int maxlen)
 {
-    if (entries < 2)
-        return -1;
+    unsigned int len = 0;
 
-    uint16_t csum = 0;
-
-    for (unsigned int i = 0; i < entries; i++)
+    while (*name)
     {
-        union raw_dirent *ent = cache_direntry(fat_bpb, parentstr, first + i);
-        if (!ent)
-            return -1;
+        ucschar_t cp;
+        name = utf8decode(name, &cp);
 
-        for (unsigned int j = 0; j < DIR_ENTRY_SIZE; j++)
+#ifdef UNICODE32
+        if (cp >= 0x10000)
         {
-            uint8_t value = ent->data[j];
-            if (i == 0 && (j == 2 || j == 3))
-                value = 0;
+            if (len + 2 > maxlen)
+                return 0;
 
-            csum = exfat_direntry_checksum_step(csum, value);
+            cp -= 0x10000;
+            ucs[len++] = 0xd800 | ((cp >> 10) & 0x3ff);
+            cp = 0xdc00 | (cp & 0x3ff);
         }
+#endif
+        if (len >= maxlen)
+            return 0;
+
+        ucs[len++] = cp;
     }
 
-    union raw_dirent *fent = cache_direntry(fat_bpb, parentstr, first);
-    if (!fent)
+    return len;
+}
+
+/* converts UTF-16 to UTF-8; returns the end of the output or NULL if
+   it would exceed FAT_DIRENTRY_NAME_MAX bytes */
+static unsigned char *ucs2_to_utf8(const uint16_t *ucs, unsigned int len,
+                                   unsigned char *out)
+{
+    unsigned char * const base = out;
+
+    for (unsigned int i = 0; i < len; i++)
+    {
+        unsigned long ucc = ucs[i];
+#ifdef UNICODE32
+        if (ucc >= 0xd800 && ucc < 0xdc00 && i + 1 < len &&
+            ucs[i + 1] >= 0xdc00 && ucs[i + 1] < 0xe000)
+        {
+            ucc = 0x10000 + (((ucc & 0x3ff) << 10) | (ucs[++i] & 0x3ff));
+        }
+#endif
+        if ((out = utf8encode(ucc, out)) - base > FAT_DIRENTRY_NAME_MAX)
+            return NULL;
+    }
+
+    return out;
+}
+
+/* updates the checksum of the entry set starting at 'first';
+   call with the cache locked */
+static int exfat_set_checksum(struct bpb *fat_bpb,
+                              struct fat_filestr *dirstr,
+                              unsigned int first)
+{
+    union raw_dirent *ent = cache_direntry(fat_bpb, dirstr, first);
+    if (!ent)
         return -1;
 
-    INT162BYTES(fent->data, 2, csum);
-    dc_dirty_buf(fent);
+    unsigned int count = ent->data[1];
+    uint16_t csum = 0;
 
+    for (unsigned int i = 0; ; )
+    {
+        for (unsigned int j = 0; j < DIR_ENTRY_SIZE; j++)
+        {
+            if (i == 0 && (j == 2 || j == 3))
+                continue; /* the checksum itself */
+
+            csum = ((csum & 1) ? 0x8000 : 0) + (csum >> 1) + ent->data[j];
+        }
+
+        if (++i > count)
+            break;
+
+        ent = cache_direntry(fat_bpb, dirstr, first + i);
+        if (!ent)
+            return -2;
+    }
+
+    ent = cache_direntry(fat_bpb, dirstr, first);
+    if (!ent)
+        return -3;
+
+    INT162BYTES(ent->data, 2, csum);
+    dc_dirty_buf(ent);
     return 0;
 }
 
+/* adds the entry set of a new file (or of a renamed one: with DIRENT_TEMPL
+   everything but the name is taken from the file and stream entries in
+   tmpl[]); DIRENT_RETURN returns the new file entry in tmpl[0] */
 static int exfat_add_dir_entry(struct bpb *fat_bpb,
                                struct fat_filestr *parentstr,
                                struct fat_file *file,
                                const unsigned char *name,
-                               uint8_t attr,
-                               unsigned int flags,
-                               union raw_dirent *srcent)
+                               uint8_t attr, unsigned int flags,
+                               union raw_dirent *tmpl)
 {
     int rc;
     uint16_t ucs[FAT_DIRENTRY_NAME_MAX];
-    unsigned int ucslen;
-    int entries_needed;
 
     rc = check_longname(name);
     if (rc < 0)
         FAT_ERROR(rc * 10 - 1);
 
-    ucslen = utf8_to_ucs2(name, ucs, ARRAYLEN(ucs));
-    if (!ucslen || ucslen > FAT_DIRENTRY_NAME_MAX)
+    const unsigned int ucslen = utf8_to_ucs2(name, ucs, ARRAYLEN(ucs));
+    if (!ucslen)
         FAT_ERROR(-2);
 
-    entries_needed = 2 + (ucslen + 14) / 15;
+    const unsigned int entries_needed =
+        2 + (ucslen + EXFAT_NAME_CHARS - 1) / EXFAT_NAME_CHARS;
 
-    int entry = 0, entries_found = 0, firstentry = -1;
-    const int entperclus = DIR_ENTRIES_PER_SECTOR * fat_bpb->bpb_secperclus;
+    /* find a run of unused entries; all entries past the end-of-directory
+       marker are unused as well */
+    unsigned int entry = 0, entries_found = 0;
 
     dc_lock_cache();
 
-    for (bool done = false; !done;)
+    while (entries_found < entries_needed)
     {
         union raw_dirent *ent = cache_direntry(fat_bpb, parentstr, entry);
         if (!ent)
@@ -2511,122 +2552,132 @@ static int exfat_add_dir_entry(struct bpb *fat_bpb,
             FAT_ERROR(-3);
         }
 
-        if (ent->data[0] == 0x00 || !(ent->data[0] & 0x80))
-        {
-            entries_found++;
-        }
-        else
-        {
-            entries_found = 0;
-        }
-
+        entries_found = (ent->data[0] & EXFAT_ENTRY_INUSE) ?
+                            0 : entries_found + 1;
         entry++;
-
-        if (firstentry < 0 && entries_found >= entries_needed)
-            firstentry = entry - entries_found;
-
-        if (ent->data[0] == 0x00)
-            done = true;
     }
 
     dc_unlock_cache();
 
-    if (firstentry < 0)
+    if (entries_found < entries_needed)
     {
-        while (entries_found < entries_needed)
+        const unsigned int entperclus =
+            DIR_ENTRIES_PER_SECTOR * fat_bpb->bpb_secperclus;
+
+        if (entry + entries_needed - entries_found > MAX_DIRENTRIES)
+            FAT_ERROR(-4);
+
+        do
         {
             rc = fat_extend_dir(fat_bpb, parentstr);
             if (rc == FAT_RC_ENOSPC)
                 FAT_ERROR(RC);
             else if (rc < 0)
-                FAT_ERROR(rc * 10 - 4);
+                FAT_ERROR(rc * 10 - 5);
 
             entries_found += entperclus;
             entry += entperclus;
         }
-
-        firstentry = entry - entries_found;
+        while (entries_found < entries_needed);
     }
 
-#ifdef HAVE_MULTIVOLUME
-    file->volume = parentstr->fatfilep->volume;
-#endif
-    file->dircluster = parentstr->fatfilep->firstcluster;
-    file->e.entry = firstentry + entries_needed - 1;
-    file->e.entries = entries_needed;
+    const unsigned int firstentry = entry - entries_found;
 
-    uint16_t date = 0, time = 0, tenth = 0;
-    fat_time(&date, &time, &tenth);
+    /* build the file and stream extension entries */
+    union raw_dirent set[2];
+    memset(set, 0, sizeof (set));
 
+    if (flags & DIRENT_TEMPL)
+    {
+        /* attributes, timestamps; flags, sizes and first cluster */
+        memcpy(&set[0].data[4], &tmpl[0].data[4], DIR_ENTRY_SIZE - 4);
+        set[1].data[1] = tmpl[1].data[1];
+        memcpy(&set[1].data[8], &tmpl[1].data[8], DIR_ENTRY_SIZE - 8);
+    }
+    else
+    {
+        uint16_t date = 0, time = 0;
+        int16_t tenth = 0;
+        fat_time(&date, &time, &tenth);
+
+        set[0].data[4] = attr;
+        for (unsigned int i = 8; i < 20; i += 4)
+        {
+            INT162BYTES(set[0].data, i + 0, time);
+            INT162BYTES(set[0].data, i + 2, date);
+        }
+        set[0].data[20] = tenth;
+        set[0].data[21] = tenth;
+
+        /* a new directory has its first cluster, a new file none */
+        uint32_t size = (attr & ATTR_DIRECTORY) ? exfat_clussize(fat_bpb) : 0;
+
+        set[1].data[1] = EXFAT_STREAM_ALLOC_POSSIBLE |
+            (is_nofat(file->firstcluster) ? EXFAT_STREAM_NO_FATCHAIN : 0);
+        INT322BYTES(set[1].data, 8, size);
+        INT322BYTES(set[1].data, 20, clusnum(file->firstcluster));
+        INT322BYTES(set[1].data, 24, size);
+    }
+
+    set[0].data[0] = EXFAT_ENTRY_FILE;
+    set[0].data[1] = entries_needed - 1;
+    set[1].data[0] = EXFAT_ENTRY_STREAM;
+    set[1].data[3] = ucslen;
+    INT162BYTES(set[1].data, 4, exfat_name_hash(ucs, ucslen));
+
+    if (flags & DIRENT_RETURN)
+        tmpl[0] = set[0];
+
+    /* write the set */
     dc_lock_cache();
 
-    union raw_dirent *fent = cache_direntry(fat_bpb, parentstr, firstentry);
-    if (!fent)
-        FAT_ERROR(-5);
-
-    memset(fent->data, 0, DIR_ENTRY_SIZE);
-    fent->data[0] = EXFAT_ENTRY_FILE;
-    fent->data[1] = entries_needed - 1;
-    INT162BYTES(fent->data, 4, attr);
-    INT162BYTES(fent->data, 8, time);
-    INT162BYTES(fent->data, 10, date);
-    INT162BYTES(fent->data, 12, time);
-    INT162BYTES(fent->data, 14, date);
-    INT162BYTES(fent->data, 18, date);
-    fent->data[20] = tenth;
-    dc_dirty_buf(fent);
-
-    union raw_dirent *sent = cache_direntry(fat_bpb, parentstr, firstentry + 1);
-    if (!sent)
-        FAT_ERROR(-6);
-
-    memset(sent->data, 0, DIR_ENTRY_SIZE);
-    sent->data[0] = EXFAT_ENTRY_STREAM;
-    sent->data[1] = 0;
-    sent->data[1] |= EXFAT_STREAM_ALLOCATION_POSSIBLE;
-    if (exfat_file_has_nofat_chain(fat_bpb, file))
-        sent->data[1] |= EXFAT_STREAM_NO_FATCHAIN;
-    sent->data[3] = ucslen;
-    INT162BYTES(sent->data, 4, exfat_name_hash_from_ucs(ucs, ucslen));
-    INT322BYTES(sent->data, 20, file->firstcluster);
-    INT322BYTES(sent->data, 24, 0);
-    INT322BYTES(sent->data, 28, 0);
-    dc_dirty_buf(sent);
-
-    unsigned int pos = 0;
-    unsigned int naments = entries_needed - 2;
-    for (unsigned int i = 0; i < naments; i++)
+    for (unsigned int i = 0; i < entries_needed; i++)
     {
-        union raw_dirent *nent = cache_direntry(fat_bpb, parentstr,
-                                                firstentry + 2 + i);
-        if (!nent)
-            FAT_ERROR(-7);
-
-        memset(nent->data, 0, DIR_ENTRY_SIZE);
-        nent->data[0] = EXFAT_ENTRY_FILENAME;
-
-        for (unsigned int j = 0; j < 15; j++)
+        union raw_dirent *ent = cache_direntry(fat_bpb, parentstr,
+                                               firstentry + i);
+        if (!ent)
         {
-            uint16_t ch = pos < ucslen ? ucs[pos++] : 0;
-            INT162BYTES(nent->data, 2 + 2*j, ch);
+            rc = -1;
+            break;
         }
 
-        dc_dirty_buf(nent);
+        if (i < 2)
+        {
+            *ent = set[i];
+        }
+        else
+        {
+            memset(ent, 0, DIR_ENTRY_SIZE);
+            ent->data[0] = EXFAT_ENTRY_FILENAME;
+
+            for (unsigned int j = 0, k = (i - 2) * EXFAT_NAME_CHARS;
+                 j < EXFAT_NAME_CHARS && k < ucslen; j++, k++)
+            {
+                INT162BYTES(ent->data, 2 + 2*j, ucs[k]);
+            }
+        }
+
+        dc_dirty_buf(ent);
     }
 
-    rc = exfat_update_set_checksum(fat_bpb, parentstr, firstentry,
-                                   entries_needed);
+    if (rc >= 0)
+        rc = exfat_set_checksum(fat_bpb, parentstr, firstentry);
+
+    dc_unlock_cache();
+
     if (rc < 0)
-        FAT_ERROR(-8);
+        FAT_ERROR(rc * 10 - 6);
 
-    if (srcent && (flags & DIRENT_RETURN))
-        *srcent = *sent;
-
-    file->exfat_filesize = 0;
+    /* remember the parent directory entry information */
+#ifdef HAVE_MULTIVOLUME
+    file->volume     = parentstr->fatfilep->volume;
+#endif
+    file->dircluster = parentstr->fatfilep->firstcluster;
+    file->e.entry    = firstentry + entries_needed - 1;
+    file->e.entries  = entries_needed;
 
     rc = 0;
 fat_error:
-    dc_unlock_cache();
     return rc;
 }
 #endif /* DISABLE_EXFAT */
@@ -2807,9 +2858,10 @@ fat_error:
 }
 
 #ifndef DISABLE_EXFAT
-static void exfat_fill_attribs(struct fat_direntry* fatent, union raw_dirent* fent)
+static void exfat_fill_attribs(struct fat_direntry *fatent,
+                               const union raw_dirent *fent)
 {
-    fatent->attr         = BYTES2INT16(fent->data, 4);
+    fatent->attr         = fent->data[4];
     fatent->crttimetenth = fent->data[20];
     fatent->crttime      = BYTES2INT16(fent->data, 8);
     fatent->crtdate      = BYTES2INT16(fent->data, 10);
@@ -2818,116 +2870,114 @@ static void exfat_fill_attribs(struct fat_direntry* fatent, union raw_dirent* fe
     fatent->lstaccdate   = BYTES2INT16(fent->data, 18);
 }
 
+/* updates the size, first cluster and NoFatChain flag of a file in its
+   entry set and, optionally, its modification time */
 static int exfat_update_entries(struct bpb *fat_bpb, struct fat_file *file,
                                 uint32_t size, bool update_time,
                                 struct fat_direntry *fatent)
 {
-    int rc;
+    int rc = 0;
+
     struct fat_file parent;
     fat_open_internal(IF_MV(file->volume,) file->dircluster, &parent);
 
     struct fat_filestr parentstr;
     fat_filestr_init(&parentstr, &parent);
 
-    unsigned int first = exfat_first_entry(file);
+    const unsigned int first = exfat_first_entry(file);
 
-    uint16_t date = 0;
-    uint16_t time = 0;
+    uint16_t date = 0, time = 0;
     int16_t tenth = 0;
     if (update_time)
         fat_time(&date, &time, &tenth);
 
     dc_lock_cache();
 
-    union raw_dirent *fent = cache_direntry(fat_bpb, &parentstr, first);
-    union raw_dirent *sent = cache_direntry(fat_bpb, &parentstr, first + 1);
-    if (!fent || !sent || fent->data[0] != EXFAT_ENTRY_FILE ||
-        sent->data[0] != EXFAT_ENTRY_STREAM)
-    {
-        dc_unlock_cache();
-        return -1;
-    }
+    union raw_dirent *ent = cache_direntry(fat_bpb, &parentstr, first);
+    if (!ent || ent->data[0] != EXFAT_ENTRY_FILE)
+        FAT_ERROR(-1);
 
     if (update_time)
     {
-        INT162BYTES(fent->data, 12, time);
-        INT162BYTES(fent->data, 14, date);
-        INT162BYTES(fent->data, 18, date);
-        fent->data[21] = tenth;
-        dc_dirty_buf(fent);
+        /* modified and accessed; local time (no UTC offset) */
+        INT162BYTES(ent->data, 12, time);
+        INT162BYTES(ent->data, 14, date);
+        INT162BYTES(ent->data, 16, time);
+        INT162BYTES(ent->data, 18, date);
+        ent->data[21] = tenth;
+        ent->data[23] = 0;
+        ent->data[24] = 0;
+        dc_dirty_buf(ent);
     }
 
-    INT322BYTES(sent->data, 20, file->firstcluster);
-    sent->data[1] = 0;
-    sent->data[1] |= EXFAT_STREAM_ALLOCATION_POSSIBLE;
-    if (exfat_file_has_nofat_chain(fat_bpb, file))
-        sent->data[1] |= EXFAT_STREAM_NO_FATCHAIN;
-    INT322BYTES(sent->data, 24, size);
-    INT322BYTES(sent->data, 28, 0);
-    INT322BYTES(sent->data, 8, size);
-    INT322BYTES(sent->data, 12, 0);
-    dc_dirty_buf(sent);
+    if (fatent)
+        exfat_fill_attribs(fatent, ent);
+
+    ent = cache_direntry(fat_bpb, &parentstr, first + 1);
+    if (!ent || ent->data[0] != EXFAT_ENTRY_STREAM)
+        FAT_ERROR(-2);
+
+    ent->data[1] = EXFAT_STREAM_ALLOC_POSSIBLE |
+        (is_nofat(file->firstcluster) ? EXFAT_STREAM_NO_FATCHAIN : 0);
+    INT322BYTES(ent->data, 8, size);
+    INT322BYTES(ent->data, 12, 0);
+    INT322BYTES(ent->data, 20, clusnum(file->firstcluster));
+    INT322BYTES(ent->data, 24, size);
+    INT322BYTES(ent->data, 28, 0);
+    dc_dirty_buf(ent);
+
+    rc = exfat_set_checksum(fat_bpb, &parentstr, first);
+    if (rc < 0)
+        FAT_ERROR(rc * 10 - 3);
+
+    file->exfat_filesize = size;
 
     if (fatent)
     {
         fatent->filesize     = size;
         fatent->firstcluster = file->firstcluster;
-        exfat_fill_attribs(fatent, fent);
     }
 
-    rc = exfat_update_set_checksum(fat_bpb, &parentstr, first,
-                                   exfat_entry_count(file));
-    if (rc < 0)
-    {
-        dc_unlock_cache();
-        return -1;
-    }
-
+fat_error:
     dc_unlock_cache();
-
-    file->exfat_filesize = size;
-
-    return 0;
+    return rc;
 }
 
 static int exfat_free_direntries(struct bpb *fat_bpb, struct fat_file *file)
 {
+    /* the length of a NoFatChain file is needed to free its data later */
+    exfat_run_clusters(fat_bpb, file);
+
     struct fat_file parent;
     fat_open_internal(IF_MV(file->volume,) file->dircluster, &parent);
 
     struct fat_filestr parentstr;
     fat_filestr_init(&parentstr, &parent);
 
-    unsigned int entries = exfat_entry_count(file);
-    unsigned int first = exfat_first_entry(file);
+    const unsigned int first = exfat_first_entry(file);
+    unsigned int i;
 
     dc_lock_cache();
 
-    for (unsigned int i = 0; i < entries; i++)
+    for (i = 0; i < file->e.entries; i++)
     {
         union raw_dirent *ent = cache_direntry(fat_bpb, &parentstr, first + i);
         if (!ent)
-        {
-            dc_unlock_cache();
-            return i ? 0 : -1;
-        }
+            break;
 
-        ent->data[0] &= 0x7f;
+        ent->data[0] &= ~EXFAT_ENTRY_INUSE;
         dc_dirty_buf(ent);
     }
 
     dc_unlock_cache();
 
-    /* Preserve exfat_filesize and exfat_nofat_chain: these describe the
-     * file's DATA allocation (cluster count & contiguous-chain flag) and are
-     * needed later by fat_remove(FAT_RM_DATA) to free the correct clusters.
-     * Clearing them here caused fat_remove to fall into free_cluster_chain()
-     * which follows FAT entries that were never written for nofat_chain files,
-     * potentially chasing stale data and freeing clusters belonging to other
-     * files/directories (data-loss bug). */
-    file->dircluster          = 0;
-    file->e.entry             = FAT_DIRSCAN_RW_VAL;
-    file->e.entries           = 0;
+    if (!i)
+        return -1; /* nothing at all freed */
+
+    /* directory entry info is now gone */
+    file->dircluster = 0;
+    file->e.entry    = FAT_DIRSCAN_RW_VAL;
+    file->e.entries  = 0;
     return 1;
 }
 #endif /* DISABLE_EXFAT */
@@ -3141,6 +3191,7 @@ int fat_create_file(struct fat_file *parent, const char *name,
 #ifndef DISABLE_EXFAT
     else if (isdir)
     {
+        /* exFAT directories have no dot entries */
         struct fat_filestr dirstr;
         fat_filestr_init(&dirstr, file);
 
@@ -3165,11 +3216,11 @@ int fat_create_file(struct fat_file *parent, const char *name,
 #ifndef DISABLE_EXFAT
         if (fat_bpb->is_exfat)
         {
-            strlcpy(fatent->name, name, sizeof(fatent->name));
-            strlcpy(fatent->shortname, name, sizeof(fatent->shortname));
-            fatent->attr = attr;
+            strlcpy(fatent->name, name, sizeof (fatent->name));
+            strlcpy(fatent->shortname, name, sizeof (fatent->shortname));
+            exfat_fill_attribs(fatent, newentp);
             fatent->firstcluster = file->firstcluster;
-            fatent->filesize = 0;
+            fatent->filesize     = 0;
         }
         else
 #endif
@@ -3182,7 +3233,7 @@ int fat_create_file(struct fat_file *parent, const char *name,
     rc = 0;
 fat_error:
     if (rc < 0)
-        free_cluster_chain(fat_bpb, file->firstcluster);
+        free_file_clusters(fat_bpb, file);
 
     cache_commit(fat_bpb);
     return rc;
@@ -3194,7 +3245,7 @@ bool fat_dir_is_parent(const struct fat_file *dir, const struct fat_file *file)
        directory cluster and they're on the same volume, 'dir' is its parent
        directory; the file must also have a dircluster (ie. not removed) */
     long dircluster = file->dircluster;
-    return dircluster && dircluster == dir->firstcluster
+    return dircluster && clusnum(dircluster) == clusnum(dir->firstcluster)
             IF_MV( && dir->volume == file->volume );
 }
 
@@ -3207,7 +3258,7 @@ bool fat_file_is_same(const struct fat_file *file1,
 
     /* if the directory info matches and the volumes are the same, file1 and
        file2 refer to the same file/directory */
-    return file1->dircluster == file2->dircluster
+    return clusnum(file1->dircluster) == clusnum(file2->dircluster)
            && file1->e.entry == file2->e.entry
            IF_MV( && file1->volume == file2->volume );
 }
@@ -3230,34 +3281,11 @@ int fat_open(const struct fat_file *parent, long startcluster,
     file->firstcluster = startcluster;
     file->dircluster   = parent->firstcluster;
 #ifndef DISABLE_EXFAT
-    file->exfat_filesize = 0;
-
-    /* Eagerly load stream info so exfat_filesize and the NOFAT flag are valid
-     * for all users without a lazy-load path at each call site.  The stream
-     * entry sector is typically already cached from the preceding dirscan. */
-    if (fat_bpb->is_exfat)
-        exfat_load_stream_info(fat_bpb, file);
+    file->exfat_filesize = 0; /* NoFatChain run length is loaded if needed */
 #endif
 
     return 0;
 }
-
-#ifndef DISABLE_EXFAT
-/* Re-populate exFAT stream info (nofat flag, filesize) for a fat_file whose
- * e.entry/entries and dircluster are already set but whose exFAT-specific
- * fields may be stale (e.g. after dircache reconstructs a fat_file from
- * cached integer fields without going through fat_open). No-op on FAT32. */
-void fat_file_exfat_refresh(struct fat_file *file)
-{
-    struct bpb * const fat_bpb = FAT_BPB(file->volume);
-    if (fat_bpb && fat_bpb->is_exfat)
-    {
-        file->exfat_filesize      = 0;
-        file->e.exfat_nofat_chain = false;
-        exfat_load_stream_info(fat_bpb, file);
-    }
-}
-#endif /* DISABLE_EXFAT */
 
 int fat_open_rootdir(IF_MV(int volume,) struct fat_file *dir)
 {
@@ -3297,29 +3325,7 @@ int fat_remove(struct fat_file *file, enum fat_remove_op what)
     {
         /* mark all clusters in the chain as free */
         DEBUGF("Removing cluster chain: %lX\n", file->firstcluster);
-#ifndef DISABLE_EXFAT
-        if (fat_bpb->is_exfat && exfat_file_has_nofat_chain(fat_bpb, file))
-        {
-            uint32_t size = file->exfat_filesize;
-            unsigned long clussize = fat_bpb->bpb_secperclus * LOG_SECTOR_SIZE(fat_bpb);
-            unsigned long clusters = size ? (size + clussize - 1) / clussize : 1;
-            rc = 1;
-
-            for (unsigned long i = 0; i < clusters; i++)
-            {
-                int rc2 = exfat_bitmap_set(fat_bpb, file->firstcluster + i, false);
-                if (rc2 < 0)
-                {
-                    rc = -1;
-                    break;
-                }
-            }
-        }
-        else
-#endif
-        {
-            rc = free_cluster_chain(fat_bpb, file->firstcluster);
-        }
+        rc = free_file_clusters(fat_bpb, file);
         if (rc < 0)
             FAT_ERROR(rc * 10 - 4);
 
@@ -3378,82 +3384,58 @@ int fat_rename(struct fat_file *parent, struct fat_file *file,
     fat_open_internal(IF_MV(file->volume,) file->dircluster, &dir);
     fat_filestr_init(&dirstr, &dir);
 
-    /* fetch a copy of the existing short entry */
-    dc_lock_cache();
+    /* fetch a copy of the existing short entry (exFAT: the file and
+       stream extension entries) */
+    union raw_dirent rawent[2];
+    unsigned int oldentry = file->e.entry, nents = 1;
 
 #ifndef DISABLE_EXFAT
-    unsigned int oldentry = fat_bpb->is_exfat ? exfat_first_entry(file) :
-                                                file->e.entry;
-#else
-    unsigned int oldentry = file->e.entry;
-#endif
-    union raw_dirent *ent = cache_direntry(fat_bpb, &dirstr, oldentry);
-    if (!ent)
-    {
-        dc_unlock_cache();
-        FAT_ERROR(-5);
-    }
-
-    union raw_dirent rawent = *ent;
-#ifndef DISABLE_EXFAT
-    uint32_t oldsize = 0;
-    bool oldnofat = false;
-
     if (fat_bpb->is_exfat)
     {
-        union raw_dirent *streament = cache_direntry(fat_bpb, &dirstr,
-                                                     oldentry + 1);
-        if (!streament || streament->data[0] != EXFAT_ENTRY_STREAM)
+        oldentry = exfat_first_entry(file);
+        nents    = 2;
+    }
+#endif
+
+    dc_lock_cache();
+
+    for (unsigned int i = 0; i < nents; i++)
+    {
+        union raw_dirent *ent = cache_direntry(fat_bpb, &dirstr, oldentry + i);
+        if (!ent)
         {
             dc_unlock_cache();
             FAT_ERROR(-5);
         }
 
-        oldsize = BYTES2INT32(streament->data, 24);
-        oldnofat = !!(streament->data[1] & EXFAT_STREAM_NO_FATCHAIN);
+        rawent[i] = *ent;
     }
-#endif
 
     dc_unlock_cache();
 
 #ifndef DISABLE_EXFAT
-    if (fat_bpb->is_exfat)
-        rawent.attr = BYTES2INT16(rawent.data, 4);
+    if (fat_bpb->is_exfat && (rawent[0].data[0] != EXFAT_ENTRY_FILE ||
+                              rawent[1].data[0] != EXFAT_ENTRY_STREAM))
+        FAT_ERROR(-5);
 #endif
 
     /* create new name in new parent directory */
     fat_filestr_init(&dirstr, parent);
-    rc = add_dir_entry(fat_bpb, &dirstr, &newfile, newname, &rawent,
-#ifndef DISABLE_EXFAT
-                       fat_bpb->is_exfat ? rawent.attr : 0,
-#else
-                       0,
-#endif
+    rc = add_dir_entry(fat_bpb, &dirstr, &newfile, newname, rawent, 0,
                        DIRENT_TEMPL_CRT | DIRENT_TEMPL_WRT);
     if (rc == FAT_RC_ENOSPC)
         FAT_ERROR(RC);
     else if (rc < 0)
         FAT_ERROR(rc * 10 - 6);
 
-#ifndef DISABLE_EXFAT
-    if (fat_bpb->is_exfat)
-    {
-        newfile.e.exfat_nofat_chain = oldnofat;
-
-        rc = exfat_update_entries(fat_bpb, &newfile, oldsize, false, NULL);
-        if (rc < 0)
-            FAT_ERROR(rc * 10 - 7);
-    }
-#endif
-
     /* if renaming a directory and it was a move, update the '..' entry to
        keep it pointing to its parent directory */
-#ifndef DISABLE_EXFAT
-    if (!fat_bpb->is_exfat &&
-#else
     if (
+#ifndef DISABLE_EXFAT
+        !fat_bpb->is_exfat && /* exFAT has no '..' entries */
 #endif
-        (rawent.attr & ATTR_DIRECTORY) && newfile.dircluster != file->dircluster)
+        (rawent[0].attr & ATTR_DIRECTORY) &&
+        newfile.dircluster != file->dircluster)
     {
         /* open the dir that was renamed */
         fat_open_internal(IF_MV(newfile.volume,) newfile.firstcluster, &dir);
@@ -3461,7 +3443,7 @@ int fat_rename(struct fat_file *parent, struct fat_file *file,
 
         /* obtain dot-dot directory entry */
         dc_lock_cache();
-        ent = cache_direntry(fat_bpb, &dirstr, 1);
+        union raw_dirent *ent = cache_direntry(fat_bpb, &dirstr, 1);
         if (!ent)
         {
             dc_unlock_cache();
@@ -3517,31 +3499,29 @@ int fat_modtime(struct fat_file *parent, struct fat_file *file,
 #ifndef DISABLE_EXFAT
     if (fat_bpb->is_exfat)
     {
-        struct fat_file pdir;
-        fat_open_internal(IF_MV(parent->volume,) parent->firstcluster, &pdir);
-        struct fat_filestr pstr;
-        fat_filestr_init(&pstr, &pdir);
+        struct fat_filestr parentstr;
+        fat_filestr_init(&parentstr, parent);
 
-        uint16_t date;
-        uint16_t time;
+        uint16_t date, time;
         dostime_localtime(modtime, &date, &time);
 
+        const unsigned int first = exfat_first_entry(file);
+
         dc_lock_cache();
-        unsigned int first = exfat_first_entry(file);
-        union raw_dirent *fent = cache_direntry(fat_bpb, &pstr, first);
-        if (!fent)
+
+        union raw_dirent *ent = cache_direntry(fat_bpb, &parentstr, first);
+        if (!ent || ent->data[0] != EXFAT_ENTRY_FILE)
             FAT_ERROR(-2);
 
-        INT162BYTES(fent->data, 12, time);
-        INT162BYTES(fent->data, 14, date);
-        INT162BYTES(fent->data, 18, date);
-        dc_dirty_buf(fent);
+        INT162BYTES(ent->data, 12, time);
+        INT162BYTES(ent->data, 14, date);
+        ent->data[21] = 0;
+        ent->data[23] = 0;
+        dc_dirty_buf(ent);
 
-        rc = exfat_update_set_checksum(fat_bpb, &pstr,
-                                       exfat_first_entry(file),
-                                       exfat_entry_count(file));
+        rc = exfat_set_checksum(fat_bpb, &parentstr, first);
         if (rc < 0)
-            FAT_ERROR(-3);
+            FAT_ERROR(rc * 10 - 3);
 
         rc = 0;
         goto fat_error;
@@ -3590,7 +3570,7 @@ int fat_closewrite(struct fat_filestr *filestr, uint32_t size,
     if (!size && file->firstcluster)
     {
         /* empty file */
-        rc = update_fat_entry(fat_bpb, file->firstcluster, 0);
+        rc = free_file_clusters(fat_bpb, file);
         if (rc < 0)
             FAT_ERROR(rc * 10 - 2);
 
@@ -3738,27 +3718,6 @@ long fat_readwrite(struct fat_filestr *filestr, unsigned long sectorcount,
         return -1;
 
     bool eof = filestr->eof;
-#ifndef DISABLE_EXFAT
-    bool exfat_nofat = exfat_file_has_nofat_chain(fat_bpb, file);
-    uint32_t exfat_size = file->exfat_filesize;
-
-    /* Safety: if nofat is set but size reads as zero yet the file has a first
-     * cluster, the size was not loaded (unusual paths bypassing fat_open). */
-    if (!write && fat_bpb->is_exfat && exfat_nofat
-        && !exfat_size && file->firstcluster && exfat_entry_count(file) >= 2)
-    {
-        if (exfat_load_stream_info(fat_bpb, file) == 0)
-        {
-            exfat_nofat = exfat_file_has_nofat_chain(fat_bpb, file);
-            exfat_size = file->exfat_filesize;
-        }
-    }
-
-    const unsigned long exfat_total_secs =
-        (!write && exfat_nofat && exfat_size) ?
-            ((exfat_size + LOG_SECTOR_SIZE(fat_bpb) - 1) /
-             LOG_SECTOR_SIZE(fat_bpb)) : 0;
-#endif
 
     if ((eof && !write) || !sectorcount)
         return 0;
@@ -3781,13 +3740,12 @@ long fat_readwrite(struct fat_filestr *filestr, unsigned long sectorcount,
     if (!sector)
     {
         /* look up first sector of file */
-        long newcluster = file->firstcluster;
+        long newcluster = clusnum(file->firstcluster);
 
         if (write && !newcluster)
         {
             /* file is empty; try to allocate its first cluster */
             newcluster = next_write_cluster(fat_bpb, file, 0);
-            file->firstcluster = newcluster;
         }
 
         if (newcluster)
@@ -3817,19 +3775,6 @@ long fat_readwrite(struct fat_filestr *filestr, unsigned long sectorcount,
 
     while (transferred + count < sectorcount)
     {
-#ifndef DISABLE_EXFAT
-        if (!write && exfat_nofat)
-        {
-            unsigned long secpos =
-                clusternum * fat_bpb->bpb_secperclus + sectornum + 1;
-            if (secpos >= exfat_total_secs)
-            {
-                eof = true;
-                break;
-            }
-        }
-#endif
-
         if ((unsigned long)clusternum > fat_bpb->dataclusters)
         {
             DEBUGF("%s() - cluster loop/overflow detected\n", __func__);
@@ -3840,21 +3785,10 @@ long fat_readwrite(struct fat_filestr *filestr, unsigned long sectorcount,
         if (++sectornum >= fat_bpb->bpb_secperclus)
         {
             /* out of sectors in this cluster; get the next cluster */
-            long newcluster;
-            if (write)
-            {
-                newcluster = next_write_cluster(fat_bpb, file, cluster);
-            }
-#ifndef DISABLE_EXFAT
-            else if (exfat_nofat)
-            {
-                newcluster = exfat_next_contig_cluster(fat_bpb, cluster);
-            }
-            else
-#endif
-            {
-                newcluster = get_next_cluster(fat_bpb, cluster);
-            }
+            long newcluster = write ?
+                next_write_cluster(fat_bpb, file, cluster) :
+                file_next_cluster(fat_bpb, file, cluster, clusternum);
+
             if (newcluster)
             {
                 cluster = newcluster;
@@ -3918,7 +3852,7 @@ fat_error:
 void fat_rewind(struct fat_filestr *filestr)
 {
     /* rewind the file position */
-    filestr->lastcluster  = filestr->fatfilep->firstcluster;
+    filestr->lastcluster  = clusnum(filestr->fatfilep->firstcluster);
     filestr->lastsector   = 0;
     filestr->clusternum   = 0;
     filestr->sectornum    = FAT_FILE_RW_VAL;
@@ -3943,7 +3877,7 @@ int fat_seek(struct fat_filestr *filestr, unsigned long seeksector)
         return -1;
 
     int rc;
-    long          cluster    = file->firstcluster;
+    long          cluster    = clusnum(file->firstcluster);
     unsigned long sector     = 0;
     long          clusternum = 0;
     unsigned long sectornum  = FAT_FILE_RW_VAL;
@@ -3954,35 +3888,6 @@ int fat_seek(struct fat_filestr *filestr, unsigned long seeksector)
 #endif /* HAVE_FAT16SUPPORT */
 
     filestr->eof = false;
-
-#ifndef DISABLE_EXFAT
-    bool exfat_nofat = exfat_file_has_nofat_chain(fat_bpb, file);
-    uint32_t exfat_size = file->exfat_filesize;
-
-    /* See fat_readwrite: load from disk only when not already populated. */
-    if (fat_bpb->is_exfat && exfat_nofat
-        && !exfat_size && file->firstcluster && exfat_entry_count(file) >= 2)
-    {
-        if (exfat_load_stream_info(fat_bpb, file) == 0)
-        {
-            exfat_nofat = exfat_file_has_nofat_chain(fat_bpb, file);
-            exfat_size = file->exfat_filesize;
-        }
-    }
-
-    if (exfat_nofat)
-    {
-        unsigned long total_secs = exfat_size ?
-            ((exfat_size + LOG_SECTOR_SIZE(fat_bpb) - 1) /
-             LOG_SECTOR_SIZE(fat_bpb)) : 0;
-        if (seeksector > total_secs)
-        {
-            DEBUGF("Seeking beyond exFAT nofat stream size (%lu > %lu)\n",
-                   seeksector, total_secs);
-            FAT_ERROR(FAT_SEEK_EOF);
-        }
-    }
-#endif
 
     if (seeksector)
     {
@@ -4000,24 +3905,18 @@ int fat_seek(struct fat_filestr *filestr, unsigned long seeksector)
         clusternum = seeksector / fat_bpb->bpb_secperclus;
         sectornum = seeksector % fat_bpb->bpb_secperclus;
 
-        long numclusters = clusternum;
+        long i = 0;
 
         if (filestr->clusternum && clusternum >= filestr->clusternum)
         {
             /* seek forward from current position */
             cluster = filestr->lastcluster;
-            numclusters -= filestr->clusternum;
+            i = filestr->clusternum;
         }
 
-        for (long i = 0; i < numclusters; i++)
+        for (; i < clusternum; i++)
         {
-#ifndef DISABLE_EXFAT
-            if (exfat_nofat)
-                cluster = exfat_next_contig_cluster(fat_bpb, cluster);
-            else
-#endif
-                cluster = get_next_cluster(fat_bpb, cluster);
-
+            cluster = file_next_cluster(fat_bpb, file, cluster, i);
             if (!cluster)
             {
                 DEBUGF("Seeking beyond the end of the file! "
@@ -4059,18 +3958,27 @@ int fat_truncate(const struct fat_filestr *filestr)
     if (last)
     {
 #ifndef DISABLE_EXFAT
-        if (exfat_file_has_nofat_chain(fat_bpb, filestr->fatfilep))
+        struct fat_file *file = filestr->fatfilep;
+        unsigned long n = exfat_run_clusters(fat_bpb, file);
+        if (n)
         {
-            int rc2 = exfat_materialize_chain(fat_bpb, filestr->fatfilep, last);
-            if (rc2 < 0)
-                FAT_ERROR(rc2 * 10 - 2);
+            /* NoFatChain: just shorten the run */
+            unsigned long keep = last - clusnum(file->firstcluster) + 1;
+            if (keep < n)
+            {
+                file->exfat_filesize = exfat_clusters2size(fat_bpb, keep);
+                if (exfat_free_run(fat_bpb, last + 1, n - keep) < 0)
+                    rc = 0; /* still partial success */
+            }
+
+            return rc;
         }
 #endif
 
         next = get_next_cluster(fat_bpb, last);
         int rc2 = update_fat_entry(fat_bpb, last, fat_eof_mark(fat_bpb));
         if (rc2 < 0)
-            FAT_ERROR(rc2 * 10 - 3);
+            FAT_ERROR(rc2 * 10 - 2);
     }
 
     int rc2 = free_cluster_chain(fat_bpb, next);
@@ -4088,142 +3996,117 @@ fat_error:
 /** Directory stream functions **/
 
 #ifndef DISABLE_EXFAT
-static int exfat_readdir(struct fat_filestr *dirstr,
+static int exfat_readdir(struct bpb *fat_bpb, struct fat_filestr *dirstr,
                          struct fat_dirscan_info *scan,
                          struct fat_direntry *entry)
 {
-    struct bpb * const fat_bpb = FAT_BPB(dirstr->fatfilep->volume);
-    if (!fat_bpb)
-        return -1;
-
     int rc = 0;
+    /* same layout as for long names: the UTF-8 conversion in place never
+       overtakes the UTF-16 input */
+    uint16_t * const ucsname = entry->ucssegs[5];
+
     scan->entries = 0;
+
+    dc_lock_cache();
 
     while (1)
     {
-        unsigned int first = ++scan->entry;
-        union raw_dirent *ent = cache_direntry(fat_bpb, dirstr, first);
+        union raw_dirent *ent = cache_direntry(fat_bpb, dirstr, ++scan->entry);
         if (!ent)
         {
-            if (dirstr->eof)
-                break;
-
-            FAT_ERROR(-1);
+            if (!dirstr->eof)
+                rc = -1;
+            break;
         }
 
-        uint8_t type = ent->data[0];
-
-        if (type == 0x00)
+        if (ent->data[0] == 0x00)
             break; /* end of directory */
 
-        if (!(type & 0x80))
-        {
-            scan->entries = 0;
+        if (ent->data[0] != EXFAT_ENTRY_FILE)
             continue;
-        }
 
-        if (type != EXFAT_ENTRY_FILE)
-        {
-            scan->entries = 0;
+        const unsigned int count = ent->data[1];
+        if (count < 2 || count > 18)
             continue;
-        }
 
-        uint8_t secondary_count = ent->data[1];
+        exfat_fill_attribs(entry, ent);
 
-        bool have_stream = false;
-        bool nofat = false;
-        uint8_t namelen = 0;
-        uint32_t firstcluster = 0;
-        uint64_t datalen = 0;
-        uint16_t * const ucsname = &entry->ucssegs[5][0];
-        unsigned int ucslen = 0;
-        bool malformed = false;
+        /* stream extension, then the name */
+        long firstcluster = 0;
+        uint32_t size = 0;
+        unsigned int namelen = 0, ucslen = 0, i;
 
-        for (unsigned int i = 0; i < secondary_count; i++)
+        for (i = 1; i <= count; i++)
         {
-            union raw_dirent *sub = cache_direntry(fat_bpb, dirstr,
-                                                   ++scan->entry);
-            if (!sub)
-            {
-                malformed = true;
+            ent = cache_direntry(fat_bpb, dirstr, ++scan->entry);
+            if (!ent)
                 break;
-            }
 
-            uint8_t subtype = sub->data[0];
-            if (!(subtype & 0x80))
+            if (i == 1)
             {
-                malformed = true;
-                break;
-            }
+                if (ent->data[0] != EXFAT_ENTRY_STREAM)
+                    break;
 
-            if (subtype == EXFAT_ENTRY_STREAM)
-            {
-                have_stream = true;
-                nofat = !!(sub->data[1] & EXFAT_STREAM_NO_FATCHAIN);
-                namelen = sub->data[3];
-                firstcluster = BYTES2INT32(sub->data, 20);
-                datalen = BYTES2INT32(sub->data, 24);
-                datalen |= ((uint64_t)BYTES2INT32(sub->data, 28) << 32);
+                namelen = ent->data[3];
+                firstcluster = BYTES2INT32(ent->data, 20);
+                size = BYTES2INT32(ent->data, 24);
+                if (BYTES2INT32(ent->data, 28))
+                    size = FAT_MAX_FILE_SIZE;
+
+                if (firstcluster && (ent->data[1] & EXFAT_STREAM_NO_FATCHAIN))
+                    firstcluster |= EXFAT_NOFAT;
             }
-            else if (subtype == EXFAT_ENTRY_FILENAME)
+            else if (ent->data[0] == EXFAT_ENTRY_FILENAME)
             {
-                for (unsigned int j = 0; j < 15 && ucslen < FAT_DIRENTRY_NAME_MAX;
-                     j++)
+                for (unsigned int j = 0;
+                     j < EXFAT_NAME_CHARS && ucslen < namelen; j++)
                 {
-                    uint16_t ucs = BYTES2INT16(sub->data, 2 + 2*j);
-                    if (!ucs)
-                        break;
-                    ucsname[ucslen++] = ucs;
+                    ucsname[ucslen++] = BYTES2INT16(ent->data, 2 + 2*j);
                 }
             }
+            else if (!(ent->data[0] & EXFAT_ENTRY_INUSE))
+            {
+                break; /* set is cut short */
+            }
+            /* else a benign secondary entry */
         }
 
-        scan->entries = (unsigned int)secondary_count + 1;
-        scan->exfat_nofat_chain = nofat;
-
-        if (malformed || !have_stream)
+        if (i <= count)
         {
-            scan->entries = 0;
+            if (!ent)
+            {
+                if (!dirstr->eof)
+                    rc = -2;
+                break;
+            }
+
+            /* broken set: continue after its last good entry */
+            scan->entry--;
             continue;
         }
 
-        if (namelen < ucslen)
-            ucslen = namelen;
+        if (!ucslen || ucslen != namelen)
+            continue;
 
-        unsigned char *name = entry->name;
-        unsigned char *p = name;
-
-        p = ucs2_to_utf8(ucsname, ucslen, p);
+        unsigned char *p = ucs2_to_utf8(ucsname, ucslen, entry->name);
         if (!p)
-            malformed = true;
-
-        if (malformed)
-        {
-            scan->entries = 0;
             continue;
-        }
 
         *p = '\0';
-
-        if (entry->name[0] == '\0')
-        {
-            scan->entries = 0;
-            continue;
-        }
-
-        strlcpy(entry->shortname, entry->name, sizeof(entry->shortname));
-        exfat_fill_attribs(entry, ent);
+        strlcpy(entry->shortname, entry->name, sizeof (entry->shortname));
         entry->firstcluster = firstcluster;
-        entry->filesize     = datalen > FAT_MAX_FILE_SIZE ?
-                                FAT_MAX_FILE_SIZE : (uint32_t)datalen;
+        entry->filesize     = size;
 
+        scan->entries = count + 1;
         rc = 1;
         break;
     }
 
-fat_error:
+    dc_unlock_cache();
+
     if (rc <= 0)
     {
+        /* error or end of directory; stay on last good position */
         fat_empty_fat_direntry(entry);
         scan->entry--;
         scan->entries = 0;
@@ -4242,10 +4125,7 @@ int fat_readdir(struct fat_filestr *dirstr, struct fat_dirscan_info *scan,
 
 #ifndef DISABLE_EXFAT
     if (fat_bpb->is_exfat)
-    {
-        (void)cachep;
-        return exfat_readdir(dirstr, scan, entry);
-    }
+        return exfat_readdir(fat_bpb, dirstr, scan, entry);
 #endif
 
     int rc = 0;
@@ -4257,10 +4137,6 @@ int fat_readdir(struct fat_filestr *dirstr, struct fat_dirscan_info *scan,
     fatlong_parse_start(&lnparse);
 
     scan->entries = 0;
-
-#if defined(MAX_VIRT_SECTOR_SIZE) || defined(MAX_VARIABLE_LOG_SECTOR)
-    struct bpb *fat_bpb = FAT_BPB(dirstr->fatfilep->volume);
-#endif
 
     while (1)
     {
@@ -4387,14 +4263,6 @@ bool fat_ismounted(IF_MV_NONVOID(int volume))
 {
     return !!FAT_BPB(volume);
 }
-
-#ifndef DISABLE_EXFAT
-bool fat_is_exfat(IF_MV_NONVOID(int volume))
-{
-    const struct bpb *fat_bpb = FAT_BPB(volume);
-    return fat_bpb && fat_bpb->is_exfat;
-}
-#endif
 
 int fat_mount(IF_MV(int volume,) IF_MD(int drive,) unsigned long startsector)
 {
