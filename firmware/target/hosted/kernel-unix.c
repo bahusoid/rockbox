@@ -53,14 +53,6 @@ void timer_signal(union sigval arg)
     call_tick_tasks();
     interrupt();
 }
-Debug aid. All Rockbox threads run on the process main thread; anything
-entering the scheduler from another OS thread (tick thread, a library's
-pthread, a signal handler there...) corrupts it, typically as a silent UI
-hang. With this enabled the idle wait checks the calling thread, and on a
-violation writes the code addresses found on the offending stack to
-HOSTED_THREAD_CHECK_LOG and aborts (crash screen). Resolve the addresses
-with addr2line against a -g rockbox.elf. Enable by adding
--DHOSTED_THREAD_CHECK to the build flags. */
 
 #ifdef HOSTED_THREAD_CHECK
 /* Debug aid. All Rockbox threads run on the process main thread; anything
