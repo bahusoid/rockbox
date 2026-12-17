@@ -22,6 +22,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <sys/types.h>
 
 /* Bluetooth manager for HiBy targets.
  *
@@ -64,6 +65,8 @@ enum hiby_bt_cmd_id
     HIBY_BT_CMD_SET_CODEC,    /* codec */
     HIBY_BT_CMD_ROUTE_LOCAL,  /* e.g. before turning Bluetooth off */
     HIBY_BT_CMD_RUN,          /* fn(arg) on the manager thread */
+    HIBY_BT_CMD_RX_START,     /* receiver mode on, see bt-rx-hiby.h */
+    HIBY_BT_CMD_RX_STOP,      /* and off again */
 };
 
 enum hiby_bt_status
@@ -100,5 +103,11 @@ bool hiby_bt_cmd_poll(int *result);
  * kill it after timeout_ms. Returns its exit status, or -1 on failure or
  * timeout. Blocks the calling thread; any thread. */
 int hiby_bt_exec(const char *cmd, char *out, size_t out_len, int timeout_ms);
+
+/* Start a long running helper (argv[0] from PATH) with its stdout on a
+ * non-blocking pipe, returned in *out_fd. It gets SIGTERM if we die.
+ * Returns its pid, or -1. hiby_bt_kill() ends it and closes the pipe. */
+pid_t hiby_bt_spawn(char *const argv[], int *out_fd);
+void hiby_bt_kill(pid_t pid, int fd);
 
 #endif /* BT_HIBY_H */
