@@ -70,6 +70,7 @@ static volatile unsigned int dac_head;  /* frames produced; pump only */
 static volatile unsigned int dac_tail;  /* frames consumed; mixer only */
 static pthread_t dac_thread;
 static volatile bool dac_running;
+static volatile long dac_sound_tick;    /* last time the host sent sound */
 static int dac_fd = -1;
 
 /* Mixer callback (PCM feed context). Returns the next chunk from the ring,
@@ -133,13 +134,17 @@ static void *dac_pump_thread(void *arg)
         }
 
         int frames = n / UAC_SA_FRAME_SIZE;
+        int16_t sound = 0;
         for (int i = 0; i < frames; i++)
         {
             unsigned int idx = (head + i) & (DAC_RING_FRAMES - 1);
             dac_ring[2 * idx]     = (int16_t)(rbuf[2 * i]     >> 16);
             dac_ring[2 * idx + 1] = (int16_t)(rbuf[2 * i + 1] >> 16);
+            sound |= dac_ring[2 * idx] | dac_ring[2 * idx + 1];
         }
         dac_head = head + frames;
+        if (sound)
+            dac_sound_tick = current_tick;
     }
 
     return NULL;
@@ -183,6 +188,7 @@ bool usb_dac_start(void)
     mixer_set_frequency(rate);
 
     dac_head = dac_tail = 0;
+    dac_sound_tick = current_tick - HZ;
     dac_running = true;
     if (pthread_create(&dac_thread, NULL, dac_pump_thread, NULL) != 0)
     {
@@ -217,4 +223,10 @@ void usb_dac_stop(void)
 bool usb_audio_get_active(void)
 {
     return dac_running;
+}
+
+/* A paused host player may keep the stream running, with silence */
+bool usb_dac_has_sound(void)
+{
+    return dac_running && TIME_BEFORE(current_tick, dac_sound_tick + HZ);
 }

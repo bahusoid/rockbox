@@ -212,6 +212,9 @@ target/hosted/hiby/hibylinux_codec.c
 
 #if (defined(HIBY_R1) || defined(HIBY_R3PROII) || defined(HIDIZS_AP80MAX)) && !defined(SIMULATOR)
 target/hosted/hiby/usb-dac-hiby.c
+#ifdef USB_ENABLE_HID
+target/hosted/hiby/usb-hid-hiby.c
+#endif
 #endif
 
 #ifdef HAVE_HIBY_LINUX_POWER_AXP2101

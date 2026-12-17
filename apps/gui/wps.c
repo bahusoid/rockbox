@@ -67,6 +67,9 @@
 #ifdef USB_ENABLE_AUDIO
 #include "usbstack/usb_audio.h"
 #endif
+#if defined(HAVE_HOST_USB_AUDIO) && !defined(SIMULATOR)
+#include "hiby_usb_dac.h"
+#endif
 
 #define FF_REWIND_MAX_PERCENT 3 /* cap ff/rewind step size at max % of file */
                                 /* 3% of 30min file == 54s step size */
@@ -740,7 +743,11 @@ long gui_wps_show(void)
 #if defined(USB_ENABLE_AUDIO) || defined(HAVE_HOST_USB_AUDIO)
     if (usb_audio_get_active())
     {
+#if defined(HAVE_HOST_USB_AUDIO) && !defined(SIMULATOR)
+        return usb_dac_screen();
+#else
         splash(HZ*2, ID2P(LANG_USB_DAC_ACTIVE));
+#endif
     }
 #endif
     long button = 0;

@@ -60,6 +60,9 @@ settings_list.c
 hiby_bluetooth.c
 hiby_bt_receiver.c
 #endif
+#if defined(HAVE_HOST_USB_AUDIO) && !defined(SIMULATOR)
+hiby_usb_dac.c
+#endif
 shortcuts.c
 status.c
 cuesheet.c

@@ -20,6 +20,8 @@
 #ifndef __USB_DAC_HIBY_H__
 #define __USB_DAC_HIBY_H__
 
+#include <stdbool.h>
+
 #define USB_DAC_SAMPLE_RATE SAMPR_48
 
 /**
@@ -32,5 +34,8 @@
  */
 bool usb_dac_start(void);
 void usb_dac_stop(void);
+
+/* Whether the host sent anything but silence within the last second */
+bool usb_dac_has_sound(void);
 
 #endif /* __USB_DAC_HIBY_H__ */

@@ -22,6 +22,9 @@
 
 #include <stdbool.h>
 
+/* Configfs root of the gadget created by usb_init_device() */
+#define USB_GADGET_PATH   "/sys/kernel/config/usb_gadget/adb_demo"
+
 /**
  * Handle the setting and unsetting of adb usb mode
  */

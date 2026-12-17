@@ -73,6 +73,10 @@
 #include "language.h"
 #include "plugin.h"
 #include "disk.h"
+#if defined(HAVE_HOST_USB_AUDIO) && !defined(SIMULATOR)
+#include "usb.h"
+#include "hiby_usb_dac.h"
+#endif
 
 struct root_items {
     int (*function)(void* param);
@@ -345,6 +349,12 @@ static int wpsscrn(void* param)
     }
 #endif
 
+#if defined(HAVE_HOST_USB_AUDIO) && !defined(SIMULATOR)
+    /* Local playback is off while the USB DAC plays the computer's audio */
+    if (usb_audio_get_active())
+        ret_val = usb_dac_screen();
+    else
+#endif
     if (audstatus)
     {
         talk_shutup();

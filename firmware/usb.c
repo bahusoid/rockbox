@@ -114,7 +114,7 @@ static bool usb_monitor_enabled = false;
 static bool exclusive_storage_enabled = false;
 static bool exclusive_storage_requested = false;
 static struct event_queue usb_queue SHAREDBSS_ATTR;
-#ifdef USB_ENABLE_HID
+#if defined(USB_ENABLE_HID) && defined(HAVE_USBSTACK)
 static bool usb_hid = true;
 #endif
 #ifdef USB_ENABLE_SERIAL
@@ -921,13 +921,14 @@ void usb_release_exclusive_storage(void)
     return;
 }
 
-#ifdef USB_ENABLE_HID
+/* Hosted targets without the USB stack provide their own */
+#if defined(USB_ENABLE_HID) && defined(HAVE_USBSTACK)
 void usb_set_hid(bool enable)
 {
     usb_hid = enable;
     usb_core_enable_driver(USB_DRIVER_HID, usb_hid);
 }
-#endif /* USB_ENABLE_HID */
+#endif /* USB_ENABLE_HID && HAVE_USBSTACK */
 
 #ifdef USB_ENABLE_SERIAL
 void usb_set_serial(bool enable)
