@@ -21,17 +21,10 @@
 #define __USB_HID_HIBY_H__
 
 #include <stdbool.h>
-#include "usbstack/usb_hid_usage_tables.h"
 
 /* Link the HID function into the gadget's configuration (creating it the
  * first time), or take it out again. Only while the gadget is unbound. */
 bool usb_hid_hiby_link(void);
 void usb_hid_hiby_unlink(void);
-
-/* usb_hid_send() presses a key and releases it. These hold one down
- * until it is let go, e.g. fast forward for as long as a button is held.
- * Any other report (usb_hid_send()) on the same page also lets it go. */
-void usb_hid_hiby_key_down(usage_page_t usage_page, int id);
-void usb_hid_hiby_key_up(usage_page_t usage_page);
 
 #endif /* __USB_HID_HIBY_H__ */

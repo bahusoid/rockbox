@@ -227,73 +227,41 @@ static size_t report_consumer(unsigned char *buf, int id)
     return LEN_CONSUMER;
 }
 
-static size_t report_build(unsigned char *buf, usage_page_t usage_page, int id)
+void usb_hid_send(usage_page_t usage_page, int id)
 {
+    unsigned char buf[REPORT_LENGTH];
+    size_t len;
+
     switch (usage_page)
     {
         case HID_USAGE_PAGE_KEYBOARD_KEYPAD:
-            return report_keyboard(buf, id);
+            len = report_keyboard(buf, id);
+            break;
         case HID_USAGE_PAGE_CONSUMER:
-            return report_consumer(buf, id);
+            len = report_consumer(buf, id);
+            break;
         default:
             logf("hid: usage page %d not supported", usage_page);
-            return 0;
+            return;
     }
-}
 
-/* The release of a pressed key. If the host doesn't take it now, it is
- * kept and sent before the next report: a press must never be left
- * without its release, or the host keeps the key down. */
-static void key_release(unsigned char *buf, size_t len)
-{
+    /* A press must never be left without its release: the host would
+     * keep the key down */
+    if (pending_release_len)
+    {
+        if (!hid_write(pending_release, pending_release_len))
+            return;
+        pending_release_len = 0;
+    }
+
+    logf("hid: send page %d id 0x%x", usage_page, id);
+    if (!hid_write(buf, len))
+        return;
+
     memset(buf + 1, 0, len - 1);
     if (!hid_write(buf, len))
     {
         memcpy(pending_release, buf, len);
         pending_release_len = len;
     }
-}
-
-static bool key_press(usage_page_t usage_page, int id,
-                      unsigned char *buf, size_t *len)
-{
-    *len = report_build(buf, usage_page, id);
-    if (!*len)
-        return false;
-
-    if (pending_release_len)
-    {
-        if (!hid_write(pending_release, pending_release_len))
-            return false;
-        pending_release_len = 0;
-    }
-
-    logf("hid: press page %d id 0x%x", usage_page, id);
-    return hid_write(buf, *len);
-}
-
-void usb_hid_send(usage_page_t usage_page, int id)
-{
-    unsigned char buf[REPORT_LENGTH];
-    size_t len;
-
-    if (key_press(usage_page, id, buf, &len))
-        key_release(buf, len);
-}
-
-void usb_hid_hiby_key_down(usage_page_t usage_page, int id)
-{
-    unsigned char buf[REPORT_LENGTH];
-    size_t len;
-
-    key_press(usage_page, id, buf, &len);
-}
-
-void usb_hid_hiby_key_up(usage_page_t usage_page)
-{
-    unsigned char buf[REPORT_LENGTH];
-    size_t len = report_build(buf, usage_page, 0);
-
-    if (len)
-        key_release(buf, len);
 }
