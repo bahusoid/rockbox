@@ -368,6 +368,9 @@ static void receiver_screen(void)
     action_gesture_reset();
 #endif
 
+    /* A "Now Playing": touchscreen exemptions treat it as the WPS */
+    push_current_activity(ACTIVITY_REMOTE_PLAYBACK);
+
     FOR_NB_SCREENS(i)
     {
         screens[i].scroll_stop();
@@ -499,6 +502,7 @@ static void receiver_screen(void)
         screens[i].scroll_stop();
         viewportmanager_theme_undo(i, false);
     }
+    pop_current_activity();
 
 #ifdef HAVE_TOUCHSCREEN
     touchscreen_set_mode(old_mode);
