@@ -57,6 +57,9 @@
 #include "pcm-alsa.h"
 #include "pcm-alsa-hiby.h"
 #include "bt-hiby.h"
+#ifdef HAVE_BT_RECEIVER
+#include "bt-rx-hiby.h"
+#endif
 
 #define BT_ROUTE_OPEN_TIMEOUT_MS  8000
 #define BT_QUERY_TIMEOUT_MS       3000
@@ -99,7 +102,7 @@ static long long now_ms(void)
     return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
-static void wake_manager(void)
+void hiby_bt_wake(void)
 {
     if (wake_pipe[1] >= 0)
     {
@@ -301,12 +304,15 @@ static bool mac_eq(const char *a, const char *b)
     return a && b && !strcasecmp(a, b);
 }
 
-/* "/org/bluealsa/hci0/dev_XX_XX_XX_XX_XX_XX/a2dpsrc/sink" -> "XX:XX:..." */
-static bool sink_path_mac(const char *path, char *mac)
+#define PCM_SINK    "/a2dpsrc/sink"     /* a headset we play to */
+#define PCM_SOURCE  "/a2dpsnk/source"   /* a sender playing to us */
+
+/* "/org/bluealsa/hci0/dev_XX_XX_XX_XX_XX_XX/<kind>" -> "XX:XX:..." */
+static bool pcm_path_mac(const char *path, const char *kind, char *mac)
 {
     const char *p;
 
-    if (!strstr(path, "/a2dpsrc/sink"))
+    if (!strstr(path, kind))
         return false;
 
     p = strstr(path, "/dev_");
@@ -322,6 +328,11 @@ static bool sink_path_mac(const char *path, char *mac)
     mac[17] = '\0';
 
     return mac_valid(mac);
+}
+
+static bool sink_path_mac(const char *path, char *mac)
+{
+    return pcm_path_mac(path, PCM_SINK, mac);
 }
 
 static void sink_pcm_path(const char *mac, char *path, size_t len)
@@ -367,8 +378,8 @@ static bool find_value(char *text, const char *key, char *dst, size_t len)
     return false;
 }
 
-/* A2DP sinks BlueALSA currently serves */
-static int list_sinks(char macs[][HIBY_BT_MAC_LEN], int max)
+/* PCMs of one kind BlueALSA currently serves */
+static int list_pcms(const char *kind, char macs[][HIBY_BT_MAC_LEN], int max)
 {
     char out[2048];
     char *save = NULL;
@@ -381,11 +392,17 @@ static int list_sinks(char macs[][HIBY_BT_MAC_LEN], int max)
     for (char *line = strtok_r(out, "\n", &save); line && count < max;
          line = strtok_r(NULL, "\n", &save))
     {
-        if (sink_path_mac(line, macs[count]))
+        if (pcm_path_mac(line, kind, macs[count]))
             count++;
     }
 
     return count;
+}
+
+/* A2DP sinks BlueALSA currently serves */
+static int list_sinks(char macs[][HIBY_BT_MAC_LEN], int max)
+{
+    return list_pcms(PCM_SINK, macs, max);
 }
 
 static bool sink_present(const char *mac)
@@ -531,8 +548,17 @@ static void reconcile(void)
 {
     char macs[4][HIBY_BT_MAC_LEN];
     char cur[HIBY_BT_MAC_LEN];
-    int count = list_sinks(macs, 4);
+    int count;
 
+#ifdef HAVE_BT_RECEIVER
+    if (bt_rx_mgr_active())
+    {
+        count = list_pcms(PCM_SOURCE, macs, 4);
+        bt_rx_mgr_sync_pcms(macs, count);
+    }
+#endif
+
+    count = list_sinks(macs, 4);
     if (route_connected(cur))
     {
         for (int i = 0; i < count; i++)
@@ -568,6 +594,24 @@ static void on_monitor_line(char *line)
     char mac[HIBY_BT_MAC_LEN];
     char cur[HIBY_BT_MAC_LEN];
 
+#ifdef HAVE_BT_RECEIVER
+    if (bt_rx_mgr_active())
+    {
+        if (!strncmp(line, "PCMAdded ", 9) && pcm_path_mac(line + 9, PCM_SOURCE, mac))
+        {
+            bt_rx_mgr_pcm_added(mac);
+            return;
+        }
+        if (!strncmp(line, "PCMRemoved ", 11) && pcm_path_mac(line + 11, PCM_SOURCE, mac))
+        {
+            bt_rx_mgr_pcm_removed(mac);
+            return;
+        }
+        if (!strncmp(line, "ServiceStopped", 14))
+            bt_rx_mgr_sync_pcms(NULL, 0);
+    }
+#endif
+
     if (!strncmp(line, "PCMAdded ", 9))
     {
         if (!sink_path_mac(line + 9, mac))
@@ -600,42 +644,33 @@ static void on_monitor_line(char *line)
 
 static void monitor_stop(void)
 {
-    if (mon_fd >= 0)
-        close(mon_fd);
+    hiby_bt_kill(mon_pid, mon_fd);
     mon_fd = -1;
-
-    if (mon_pid > 0)
-    {
-        kill(mon_pid, SIGTERM);
-        wait_child(mon_pid, now_ms() + 500);
-    }
     mon_pid = -1;
     mon_len = 0;
 }
 
-static void monitor_start(void)
+pid_t hiby_bt_spawn(char *const argv[], int *out_fd)
 {
     int p[2];
     pid_t pid;
 
-    mon_restart_at = 0;
-
     if (pipe(p) < 0)
-        goto retry;
+        return -1;
 
     pid = vfork();
     if (pid < 0)
     {
         close(p[0]);
         close(p[1]);
-        goto retry;
+        return -1;
     }
 
     if (pid == 0)
     {
         prctl(PR_SET_PDEATHSIG, SIGTERM);
         child_setup(p[1]);
-        execlp("bluealsa-cli", "bluealsa-cli", "monitor", (char *)NULL);
+        execvp(argv[0], argv);
         _exit(127);
     }
 
@@ -643,7 +678,35 @@ static void monitor_start(void)
     fcntl(p[0], F_SETFL, fcntl(p[0], F_GETFL) | O_NONBLOCK);
     fcntl(p[0], F_SETFD, FD_CLOEXEC);
 
-    mon_fd = p[0];
+    *out_fd = p[0];
+    return pid;
+}
+
+void hiby_bt_kill(pid_t pid, int fd)
+{
+    if (fd >= 0)
+        close(fd);
+
+    if (pid > 0)
+    {
+        kill(pid, SIGTERM);
+        wait_child(pid, now_ms() + 500);
+    }
+}
+
+static void monitor_start(void)
+{
+    static char *const argv[] = { "bluealsa-cli", "monitor", NULL };
+    int fd;
+    pid_t pid;
+
+    mon_restart_at = 0;
+
+    pid = hiby_bt_spawn(argv, &fd);
+    if (pid < 0)
+        goto retry;
+
+    mon_fd = fd;
     mon_pid = pid;
     mon_len = 0;
     mon_started_at = now_ms();
@@ -843,6 +906,17 @@ static void run_command(void)
         case HIBY_BT_CMD_RUN:
             result = c.fn ? c.fn(c.arg) : HIBY_BT_OK;
             break;
+#ifdef HAVE_BT_RECEIVER
+        case HIBY_BT_CMD_RX_START:
+            /* Sink only from now on: a headset can't stay */
+            route_to_local(false);
+            result = bt_rx_mgr_start();
+            break;
+        case HIBY_BT_CMD_RX_STOP:
+            bt_rx_mgr_stop();
+            result = HIBY_BT_OK;
+            break;
+#endif
         default:
             result = HIBY_BT_ERR_UNAVAILABLE;
             break;
@@ -865,6 +939,14 @@ static int poll_timeout(void)
         next = reconcile_at;
     if (mon_restart_at && (!next || mon_restart_at < next))
         next = mon_restart_at;
+
+#ifdef HAVE_BT_RECEIVER
+    {
+        int rx = bt_rx_mgr_timeout();
+        if (rx >= 0 && (!next || now + rx < next))
+            next = now + rx;
+    }
+#endif
 
     if (!next)
         return -1;
@@ -889,18 +971,29 @@ static void *bt_thread(void *arg)
 
     for (;;)
     {
-        struct pollfd pfd[2];
+        struct pollfd pfd[3];
         int nfds = 0;
+        int mon_idx = -1, rx_idx = -1;
 
         pfd[nfds].fd = wake_pipe[0];
         pfd[nfds].events = POLLIN;
         pfd[nfds++].revents = 0;
         if (mon_fd >= 0)
         {
+            mon_idx = nfds;
             pfd[nfds].fd = mon_fd;
             pfd[nfds].events = POLLIN;
             pfd[nfds++].revents = 0;
         }
+#ifdef HAVE_BT_RECEIVER
+        if (bt_rx_mgr_fd() >= 0)
+        {
+            rx_idx = nfds;
+            pfd[nfds].fd = bt_rx_mgr_fd();
+            pfd[nfds].events = POLLIN;
+            pfd[nfds++].revents = 0;
+        }
+#endif
 
         if (poll(pfd, nfds, poll_timeout()) < 0 && errno != EINTR)
             usleep(100000);
@@ -914,8 +1007,16 @@ static void *bt_thread(void *arg)
         if (__sync_lock_test_and_set(&output_lost, 0))
             on_output_lost();
 
-        if (nfds > 1 && pfd[1].revents && mon_fd >= 0)
+        if (mon_idx >= 0 && pfd[mon_idx].revents && mon_fd >= 0)
             monitor_read();
+
+#ifdef HAVE_BT_RECEIVER
+        if (rx_idx >= 0 && pfd[rx_idx].revents)
+            bt_rx_mgr_read();
+        bt_rx_mgr_work();
+#else
+        (void)rx_idx;
+#endif
 
         run_command();
 
@@ -976,7 +1077,7 @@ void hiby_bt_notify_output_lost(void)
     /* Pause right away; the manager tidies up the route */
     post_event(SYS_BT_UNPLUGGED);
     __sync_lock_test_and_set(&output_lost, 1);
-    wake_manager();
+    hiby_bt_wake();
 }
 
 bool hiby_bt_cmd_start(const struct hiby_bt_cmd *cmd)
@@ -996,7 +1097,7 @@ bool hiby_bt_cmd_start(const struct hiby_bt_cmd *cmd)
     pthread_mutex_unlock(&st_mtx);
 
     if (ok)
-        wake_manager();
+        hiby_bt_wake();
     return ok;
 }
 

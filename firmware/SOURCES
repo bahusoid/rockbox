@@ -156,6 +156,10 @@ target/hosted/hiby/pcm-alsa-hiby.c
 #endif
 #if defined(HAVE_HIBY_BLUETOOTH) && !defined(SIMULATOR)
 target/hosted/hiby/bt-hiby.c
+#ifdef HAVE_BT_RECEIVER
+target/hosted/hiby/bt-rx-hiby.c
+target/hosted/hiby/bt-rx-aptx-blob.S
+#endif
 #endif
 #endif
 #endif

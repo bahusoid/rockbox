@@ -9,4 +9,10 @@ bool bt_is_enabled_fast(void);
 bool bt_disable(void);
 bool bt_enable(void);
 
+#ifdef HAVE_BT_RECEIVER
+/* Receiver mode (the player as a Bluetooth speaker) for as long as its
+ * screen is up. Bluetooth must be on. */
+void hiby_bt_receiver(void);
+#endif
+
 #endif /* __HIBY_BLUETOOTH_H__ */

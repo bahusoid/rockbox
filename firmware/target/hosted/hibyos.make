@@ -45,4 +45,16 @@ $(BUILDDIR)/rockbox.elf : $$(OBJ) $(FIRMLIB) $(VOICESPEEXLIB) $(CORE_LIBS)
 $(BUILDDIR)/$(BINARY): $(BUILDDIR)/rockbox.elf
 	$(call PRINTS,OC $(@F))$(call objcopy,$^,$@)
 
+# Bluetooth receiver: BlueALSA's aptX shim, a shared object of its own (not
+# Rockbox code: none of its flags), embedded by bt-rx-aptx-blob.S
+BT_RX_APTX_SHIM := $(BUILDDIR)/bt-rx-aptx-shim.so
+BT_RX_APTX_BLOB := $(BUILDDIR)/firmware/target/hosted/hiby/bt-rx-aptx-blob.o
+
+$(BT_RX_APTX_SHIM): $(FIRMDIR)/target/hosted/hiby/bt-rx-aptx-shim.c
+	$(call PRINTS,CC $(@F))$(CC) -shared -fPIC -O2 -s -Wall -o $@ $<
+
+$(BT_RX_APTX_BLOB): $(BT_RX_APTX_SHIM)
+$(BT_RX_APTX_BLOB): CFLAGS += -DBT_RX_APTX_SHIM=\"$(BT_RX_APTX_SHIM)\"
+CLEANOBJS += $(BT_RX_APTX_SHIM)
+
 endif

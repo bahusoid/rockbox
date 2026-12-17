@@ -154,6 +154,12 @@ static void bt_suspend(void)
     bt_run_job(bt_job_shell, "/usr/bin/bt_suspend");
 }
 
+#ifdef HAVE_BT_RECEIVER
+#define BT_MENU_ITEMS 4
+#else
+#define BT_MENU_ITEMS 3
+#endif
+
 static int bt_simplelist_ok_cancel(int action, struct gui_synclist *lists)
 {
     (void)lists;
@@ -206,7 +212,7 @@ static const char *bt_action_name_cb(int selected_item, void *data,
     char *buffer, size_t buffer_len)
 {
     const char **items = data;
-    if (selected_item < 0 || selected_item >= 3)
+    if (selected_item < 0 || selected_item >= BT_MENU_ITEMS)
     {
         buffer[0] = '\0';
         return buffer;
@@ -220,7 +226,7 @@ static int bt_action_talk_item(int selected_item, void *data)
     const char **items = data;
     (void)items;
 
-    if (selected_item < 0 || selected_item >= 3)
+    if (selected_item < 0 || selected_item >= BT_MENU_ITEMS)
         return 0;
 
     switch (selected_item)
@@ -234,6 +240,11 @@ static int bt_action_talk_item(int selected_item, void *data)
         case 2:
             talk_id(LANG_BT_DISCONNECT, false);
             break;
+#ifdef HAVE_BT_RECEIVER
+        case 3:
+            talk_id(LANG_BT_RECEIVER, false);
+            break;
+#endif
     }
 
     return 0;
@@ -637,13 +648,12 @@ static bool bt_prepare_stack(bool suspended)
 
 static void bt_show_status(void);
 
-static void bt_show_devices(void)
+/* Bluetooth powered on, resuming the stack if it's suspended (asks first) */
+static bool bt_ensure_on(void)
 {
     wait_for_bt_init();
 
     bool suspended = bt_is_suspended_fast(false);
-    static struct bt_device devices[BT_MAX_DEVICES];
-    int count;
 
     if (suspended || !bt_enable())
     {
@@ -652,16 +662,26 @@ static void bt_show_devices(void)
         const struct text_message message = {lines, 2};
 
         if (gui_syncyesno_run(&message, NULL, NULL) != YESNO_YES)
-            return;
+            return false;
 
         if (!bt_prepare_stack(suspended))
         {
             //try to suspend again to avoid leaving it in a weird state
             bt_suspend();
             splash(HZ * 2, ID2P(LANG_BT_UNAVAILABLE));
-            return;
+            return false;
         }
     }
+    return true;
+}
+
+static void bt_show_devices(void)
+{
+    static struct bt_device devices[BT_MAX_DEVICES];
+    int count;
+
+    if (!bt_ensure_on())
+        return;
 
     count = bt_load_devices_via_bluetoothctl(devices, BT_MAX_DEVICES);
     int idx = -1;
@@ -987,6 +1007,9 @@ int hiby_bluetooth_menu(void)
         (const char *)str(LANG_BT_STATUS),
         (const char *)str(LANG_BT_DEVICES),
         (const char *)str(LANG_BT_DISCONNECT),
+#ifdef HAVE_BT_RECEIVER
+        (const char *)str(LANG_BT_RECEIVER),
+#endif
     };
 
     int action = -1;
@@ -1020,6 +1043,12 @@ int hiby_bluetooth_menu(void)
             case 2:
                 bt_disconnect();
                 break;
+#ifdef HAVE_BT_RECEIVER
+            case 3:
+                if (bt_ensure_on())
+                    hiby_bt_receiver();
+                break;
+#endif
             default:
                 break;
         }

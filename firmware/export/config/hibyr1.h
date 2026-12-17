@@ -60,6 +60,8 @@
 /* Audio codec */
 #define HAVE_HIBY_LINUX_CODEC
 #define HAVE_HIBY_BLUETOOTH
+/* Bluetooth receiver (A2DP sink) mode */
+#define HAVE_BT_RECEIVER
 
 /* We don't have hardware controls */
 #define HAVE_SW_TONE_CONTROLS

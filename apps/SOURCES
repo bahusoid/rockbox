@@ -58,6 +58,7 @@ settings.c
 settings_list.c
 #if defined(HIBY_LINUX) && !defined(SIMULATOR)
 hiby_bluetooth.c
+hiby_bt_receiver.c
 #endif
 shortcuts.c
 status.c

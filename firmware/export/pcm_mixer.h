@@ -75,6 +75,9 @@ enum pcm_mixer_channel
     PCM_MIXER_CHAN_USBAUDIO,
 #endif
     PCM_MIXER_CHAN_VOICE,
+#ifdef HAVE_BT_RECEIVER
+    PCM_MIXER_CHAN_BTRX,        /* audio received over Bluetooth */
+#endif
 #ifndef HAVE_HARDWARE_BEEP
     PCM_MIXER_CHAN_BEEP,
 #endif

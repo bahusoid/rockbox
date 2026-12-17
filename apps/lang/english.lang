@@ -17962,3 +17962,101 @@
     *: "Inline Remote"
   </voice>
 </phrase>
+<phrase>
+  id: LANG_BT_RECEIVER
+  desc: Hiby Bluetooth receiver mode: menu item and screen title
+  user: core
+  <source>
+    *: "Receiver Mode"
+  </source>
+  <dest>
+    *: "Receiver Mode"
+  </dest>
+  <voice>
+    *: "Receiver Mode"
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_BT_RECEIVER_STARTING
+  desc: Hiby Bluetooth receiver mode is being started
+  user: core
+  <source>
+    *: "Starting receiver..."
+  </source>
+  <dest>
+    *: "Starting receiver..."
+  </dest>
+  <voice>
+    *: "Starting receiver..."
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_BT_RECEIVER_STOPPING
+  desc: Hiby Bluetooth receiver mode is being stopped
+  user: core
+  <source>
+    *: "Stopping receiver..."
+  </source>
+  <dest>
+    *: "Stopping receiver..."
+  </dest>
+  <voice>
+    *: "Stopping receiver..."
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_BT_RECEIVER_WAITING
+  desc: Hiby Bluetooth receiver mode: no sender connected yet
+  user: core
+  <source>
+    *: "Waiting for connection"
+  </source>
+  <dest>
+    *: "Waiting for connection"
+  </dest>
+  <voice>
+    *: "Waiting for connection"
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_BT_RECEIVER_HINT
+  desc: Hiby Bluetooth receiver mode: followed by the player's Bluetooth name
+  user: core
+  <source>
+    *: "Connect from a computer or phone to"
+  </source>
+  <dest>
+    *: "Connect from a computer or phone to"
+  </dest>
+  <voice>
+    *: "Connect from a computer or phone to"
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_BT_RECEIVER_RECEIVING
+  desc: Hiby Bluetooth receiver mode: sender's audio is playing
+  user: core
+  <source>
+    *: "Receiving audio"
+  </source>
+  <dest>
+    *: "Receiving audio"
+  </dest>
+  <voice>
+    *: "Receiving audio"
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_BT_RECEIVER_SENDER
+  desc: Hiby Bluetooth receiver mode: the sender's own volume
+  user: core
+  <source>
+    *: "Sender"
+  </source>
+  <dest>
+    *: "Sender"
+  </dest>
+  <voice>
+    *: "Sender"
+  </voice>
+</phrase>
