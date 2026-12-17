@@ -251,8 +251,9 @@ int usb_dac_screen(void)
 #endif
 
     /* Not the WPS activity, under which the skin engine clears the screen
-     * on each full statusbar update: a USB screen */
-    push_current_activity(ACTIVITY_USBSCREEN);
+     * on each full statusbar update. Touchscreen exemptions treat this one
+     * as the WPS. */
+    push_current_activity(ACTIVITY_REMOTE_PLAYBACK);
 
     FOR_NB_SCREENS(i)
     {

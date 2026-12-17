@@ -633,6 +633,7 @@ static bool is_exempted_touch_activity(void)
         switch (get_current_activity())
         {
         case ACTIVITY_WPS:
+        case ACTIVITY_REMOTE_PLAYBACK:
             if (global_settings.touchscreen_exemptions == TOUCHSCREEN_EXEMPTIONS_WPS_AND_LISTS
                 || global_settings.touchscreen_exemptions == TOUCHSCREEN_EXEMPTIONS_WPS)
             {
