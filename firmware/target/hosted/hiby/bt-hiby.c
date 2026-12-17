@@ -116,7 +116,16 @@ static void post_event(long ev)
 
 /* ---- child processes ---- */
 
-/* In the child, between fork() and exec(): async-signal-safe calls only */
+/* Children are started with vfork(), not fork(): the device has ~56 MB of
+ * RAM, no swap and heuristic overcommit, and a fork() has to account for a
+ * copy of all of Rockbox's private memory (the audio buffer, every
+ * thread's stack...). With a couple of Bluetooth threads up that is more
+ * than the device has, and fork() fails with ENOMEM. vfork() shares the
+ * memory until exec, so there's nothing to account for.
+ *
+ * In the child, between vfork() and exec(): plain syscalls only, no
+ * return from the function that called vfork(). The child gets its own
+ * fd table and signal handlers, so closing and resetting them is fine. */
 static void child_setup(int out_fd)
 {
     sigset_t set;
@@ -186,7 +195,7 @@ int hiby_bt_exec(const char *cmd, char *out, size_t out_len, int timeout_ms)
     if (capture && pipe(p) < 0)
         return -1;
 
-    pid = fork();
+    pid = vfork();
     if (pid < 0)
     {
         if (capture)
@@ -614,7 +623,7 @@ static void monitor_start(void)
     if (pipe(p) < 0)
         goto retry;
 
-    pid = fork();
+    pid = vfork();
     if (pid < 0)
     {
         close(p[0]);
