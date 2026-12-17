@@ -465,6 +465,17 @@ static void init(void)
     shortcuts_init();
 
     audio_init();
+#if defined(HAVE_HOST_USB_AUDIO) && !defined(SIMULATOR)
+    /* settings_apply() ran before the PCM mixer was up, too early for the
+     * USB DAC to start: apply a saved usb-dac setting now. The audio thread
+     * finishes the PCM init when it first runs. */
+    if (global_settings.usb_audio)
+    {
+        for (int i = 0; i < HZ && !pcm_is_initialized(); i++)
+            sleep(1);
+        usb_set_audio(global_settings.usb_audio);
+    }
+#endif
 #if defined(HAVE_HIBY_BLUETOOTH) && !defined(SIMULATOR)
     hiby_bt_init();
 #endif
