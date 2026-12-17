@@ -217,6 +217,9 @@ enum current_activity {
     ACTIVITY_ID3SCREEN,
     ACTIVITY_USBSCREEN,
     ACTIVITY_CUESHEET,
+    /* "Now playing" for another device's audio (USB DAC, Bluetooth
+     * receiver): a WPS, without the skin engine's WPS handling */
+    ACTIVITY_REMOTE_PLAYBACK,
 };
 
 /* custom string representation of activity */
