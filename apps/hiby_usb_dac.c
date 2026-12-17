@@ -21,7 +21,7 @@
 /* USB-DAC screen: what "Now Playing" shows while the USB DAC plays the
  * computer's audio and local playback is off. With USB HID on, the media
  * keys and the on-screen controls go to the computer as USB media keys
- * (held next/previous: fast forward/rewind for as long as they're held);
+ * (held next/previous: fast forward/rewind, a step at a time);
  * the volume keys stay the player's own (its output is the DAC's volume). */
 
 #include "config.h"
@@ -52,7 +52,6 @@
 #endif
 #ifdef USB_ENABLE_HID
 #include "usbstack/usb_hid.h"
-#include "usb-hid-hiby.h"
 #endif
 #include "usb-dac-hiby.h"
 #include "hiby_usb_dac.h"
@@ -221,19 +220,20 @@ static void control(int ctl)
 #endif
 }
 
-/* Fast forward or rewind on the computer, held until seek(0) */
-static void seek(int dir)
+/* Held next/previous seek with fast forward/rewind key presses, one per
+ * SEEK_STEP_INTERVAL. Not one key held down: the computer auto-repeats a
+ * held key itself, and e.g. GNOME seeks 45 s for each repeat, ~30 times a
+ * second. Each press is one step of the computer's (its size is up to the
+ * computer and the player). */
+#define SEEK_STEP_INTERVAL (HZ / 2)
+
+static void seek_step(int dir)
 {
 #ifdef USB_ENABLE_HID
-    if (dir)
-    {
-        if (hid_enabled())
-            usb_hid_hiby_key_down(HID_USAGE_PAGE_CONSUMER, dir > 0 ?
-                                  HID_CONSUMER_USAGE_FAST_FORWARD :
-                                  HID_CONSUMER_USAGE_REWIND);
-    }
-    else
-        usb_hid_hiby_key_up(HID_USAGE_PAGE_CONSUMER);
+    if (hid_enabled())
+        usb_hid_send(HID_USAGE_PAGE_CONSUMER, dir > 0 ?
+                     HID_CONSUMER_USAGE_FAST_FORWARD :
+                     HID_CONSUMER_USAGE_REWIND);
 #else
     (void)dir;
 #endif
@@ -263,6 +263,7 @@ int usb_dac_screen(void)
     int ret = GO_TO_PREVIOUS;
     bool full = true, done = false, was_lit = true;
     bool seeking = false;
+    long next_seek = 0;
     bool playing = usb_dac_has_sound();
     int last_volume = global_status.volume;
 #ifdef HAVE_TOUCHSCREEN
@@ -345,14 +346,15 @@ int usb_dac_screen(void)
                 break;
             case ACTION_WPS_SEEKFWD:
             case ACTION_WPS_SEEKBACK:
-                /* Held: the computer seeks until the key is let go */
-                if (!seeking)
-                    seek(action == ACTION_WPS_SEEKFWD ? 1 : -1);
+                /* Repeats while held: a step now and then every interval */
+                if (!seeking || TIME_AFTER(current_tick, next_seek))
+                {
+                    seek_step(action == ACTION_WPS_SEEKFWD ? 1 : -1);
+                    next_seek = current_tick + SEEK_STEP_INTERVAL;
+                }
                 seeking = true;
                 break;
             case ACTION_WPS_STOPSEEK:
-                if (seeking)
-                    seek(0);
                 seeking = false;
                 break;
 
@@ -391,9 +393,6 @@ int usb_dac_screen(void)
                 break;
         }
     }
-
-    if (seeking)
-        seek(0);
 
     FOR_NB_SCREENS(i)
     {
