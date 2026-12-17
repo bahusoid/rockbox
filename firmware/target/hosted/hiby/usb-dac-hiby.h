@@ -26,14 +26,26 @@
 
 /**
  * Host-PCM pump for the HiBy USB DAC gadget mode: drains /dev/uac_sa
- * into the PCM mixer. Started/stopped by the USB gadget driver when the
- * uac_sa function is brought up/torn down.
+ * into the PCM mixer.
  *
- * usb_dac_start() returns false if the uac_sa device never appears (the
- * pump is not started); the caller should fall back to a safe USB mode.
+ * The gadget driver attaches the DAC once the uac_sa function is bound and
+ * detaches it before tearing the function down. In between, the DAC takes
+ * the output (stops local playback, starts the pump) only while a computer
+ * has the device configured; usb_audio_get_active() says whether it does.
+ *
+ * usb_dac_attach() returns false if the uac_sa device never appears; the
+ * caller should fall back to a safe USB mode.
  */
-bool usb_dac_start(void);
-void usb_dac_stop(void);
+bool usb_dac_attach(void);
+void usb_dac_detach(void);
+/* Attached, whether or not a computer is connected */
+bool usb_dac_attached(void);
+/* USB power came or went (tick context) */
+void usb_dac_power_changed(void);
+
+/* Something else plays now (the Bluetooth receiver): the DAC gives the
+ * output back and doesn't take it until unblocked */
+void usb_dac_set_blocked(bool blocked);
 
 /* Whether the host sent anything but silence within the last second */
 bool usb_dac_has_sound(void);
