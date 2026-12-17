@@ -52,6 +52,9 @@
 #endif
 #include "bt-hiby.h"
 #include "bt-rx-hiby.h"
+#ifdef HAVE_HOST_USB_AUDIO
+#include "usb-dac-hiby.h"
+#endif
 #include "hiby_bluetooth.h"
 
 #define RX_TEXT_LINES 4     /* sender, title, artist, album */
@@ -528,17 +531,9 @@ static int rx_wait_cmd(const struct hiby_bt_cmd *cmd)
     return result;
 }
 
-void hiby_bt_receiver(void)
+static void receiver_run(void)
 {
     struct hiby_bt_cmd cmd = { .id = HIBY_BT_CMD_RX_START };
-
-#ifdef HAVE_HOST_USB_AUDIO
-    if (usb_audio_get_active())
-    {
-        splash(HZ * 2, ID2P(LANG_USB_DAC_ACTIVE));
-        return;
-    }
-#endif
 
     /* The output is the sender's now, at the sender's rate */
     audio_stop();
@@ -556,6 +551,25 @@ void hiby_bt_receiver(void)
     splash(0, ID2P(LANG_BT_RECEIVER_STOPPING));
     cmd.id = HIBY_BT_CMD_RX_STOP;
     rx_wait_cmd(&cmd);
+}
+
+void hiby_bt_receiver(void)
+{
+#ifdef HAVE_HOST_USB_AUDIO
+    if (usb_audio_get_active())
+    {
+        splash(HZ * 2, ID2P(LANG_USB_DAC_ACTIVE));
+        return;
+    }
+    /* A computer connecting meanwhile doesn't take the output */
+    usb_dac_set_blocked(true);
+#endif
+
+    receiver_run();
+
+#ifdef HAVE_HOST_USB_AUDIO
+    usb_dac_set_blocked(false);
+#endif
 }
 
 #endif /* HAVE_BT_RECEIVER && !SIMULATOR */

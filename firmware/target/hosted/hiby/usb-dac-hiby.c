@@ -42,9 +42,12 @@
 #include <unistd.h>
 
 #include "config.h"
+#include "audio.h"
 #include "kernel.h"
 #include "pcm_mixer.h"
 #include "pcm_sampr.h"
+#include "power.h"
+#include "sysfs.h"
 #include "system.h"
 #include "thread.h"
 #include "usb.h"
@@ -150,21 +153,13 @@ static void *dac_pump_thread(void *arg)
     return NULL;
 }
 
-bool usb_dac_start(void)
+/* Start pumping the host's PCM into the mixer. The node exists: attach
+ * waited for it. */
+static bool pump_start(void)
 {
     static const struct mixer_play_cbs cbs = { .get_more = dac_get_more };
 
-    /* The node is created asynchronously when the UDC binds; during boot
-     * the hotplug helper can lag behind, so wait briefly for it. This runs
-     * on a Rockbox thread, so sleep() yields to the cooperative scheduler
-     * instead of stalling every other thread the way usleep() would. */
-    for (int tries = 50; tries > 0; tries--)
-    {
-        dac_fd = open(UAC_SA_DEV, O_RDWR);
-        if (dac_fd >= 0)
-            break;
-        sleep(HZ / 50);     /* 20 ms */
-    }
+    dac_fd = open(UAC_SA_DEV, O_RDWR);
     if (dac_fd < 0)
     {
         logf("uac_sa open failed (%d)", errno);
@@ -204,7 +199,7 @@ bool usb_dac_start(void)
     return true;
 }
 
-void usb_dac_stop(void)
+static void pump_stop(void)
 {
     if (!dac_running)
         return;
@@ -218,6 +213,154 @@ void usb_dac_stop(void)
         close(dac_fd);
         dac_fd = -1;
     }
+}
+
+/* ---- in use only while a computer is connected ----
+ *
+ * The gadget offers the DAC whenever the usb-dac setting says so, cable or
+ * not, but it only takes the output (stops local playback, pumps the
+ * host's PCM) while a computer has the device configured. The UDC's state
+ * tells. A Rockbox thread reads it twice a second while the DAC is
+ * attached and USB power is in (a computer can come and go with the cable
+ * in: it sleeps, reboots). Otherwise the thread sleeps until woken: by
+ * attach/detach, or by usb_dac_power_changed() when USB power comes or
+ * goes. The state file can't wake it: it changes with a sysfs notify, not
+ * a uevent. (All Rockbox threads share one OS thread here, so nothing may
+ * block on the file either.) */
+
+#define UDC_STATE   "/sys/class/udc/13500000.otg_new/state"
+
+enum { DAC_EV_CHECK = 1 };
+
+static long dac_stack[DEFAULT_STACK_SIZE / sizeof(long)];
+static struct event_queue dac_queue;
+static struct mutex dac_mtx;
+static unsigned int dac_monitor_id;
+static bool dac_attached;
+static bool dac_blocked;
+
+static bool usb_powered(void)
+{
+    /* Cached, re-read on power supply uevents (netlink monitor) */
+    return power_input_status() == POWER_INPUT_USB_CHARGER;
+}
+
+static bool host_connected(void)
+{
+    char state[24];
+
+    if (!usb_powered())
+        return false;
+    if (!sysfs_get_string(UDC_STATE, state, sizeof(state)))
+        return false;
+    return !strcmp(state, "configured");
+}
+
+static void dac_check(void)
+{
+    mutex_lock(&dac_mtx);
+
+    bool want = dac_attached && !dac_blocked && host_connected();
+    if (want && !dac_running)
+    {
+        /* The output is the computer's now. This yields: look again. */
+        audio_stop();
+        if (dac_attached && !dac_blocked)
+            pump_start();
+    }
+    else if (!want && dac_running)
+    {
+        pump_stop();
+    }
+
+    mutex_unlock(&dac_mtx);
+}
+
+static void dac_monitor_thread(void)
+{
+    struct queue_event ev;
+
+    while (1)
+    {
+        if (dac_attached && usb_powered())
+            queue_wait_w_tmo(&dac_queue, &ev, HZ / 2);
+        else
+            queue_wait(&dac_queue, &ev);
+        dac_check();
+    }
+}
+
+static void dac_init_once(void)
+{
+    if (dac_monitor_id)
+        return;
+
+    mutex_init(&dac_mtx);
+    queue_init(&dac_queue, false);
+    dac_monitor_id = create_thread(dac_monitor_thread, dac_stack,
+                                   sizeof(dac_stack), 0, "usb dac"
+                                   IF_PRIO(, PRIORITY_SYSTEM) IF_COP(, CPU));
+}
+
+bool usb_dac_attach(void)
+{
+    /* The node is created asynchronously when the UDC binds; during boot
+     * the hotplug helper can lag behind, so wait briefly for it. This runs
+     * on a Rockbox thread, so sleep() yields to the cooperative scheduler
+     * instead of stalling every other thread the way usleep() would. */
+    for (int tries = 50; access(UAC_SA_DEV, F_OK) != 0; tries--)
+    {
+        if (tries == 0)
+        {
+            logf("uac_sa never appeared");
+            return false;
+        }
+        sleep(HZ / 50);     /* 20 ms */
+    }
+
+    dac_init_once();
+    dac_attached = true;
+    queue_post(&dac_queue, DAC_EV_CHECK, 0);
+    return true;
+}
+
+void usb_dac_detach(void)
+{
+    if (!dac_monitor_id)
+        return;
+
+    mutex_lock(&dac_mtx);
+    dac_attached = false;
+    pump_stop();
+    mutex_unlock(&dac_mtx);
+}
+
+bool usb_dac_attached(void)
+{
+    return dac_attached;
+}
+
+/* From usb_detect(), in the tick: wake the thread to look again */
+void usb_dac_power_changed(void)
+{
+    if (dac_monitor_id && dac_attached)
+        queue_post(&dac_queue, DAC_EV_CHECK, 0);
+}
+
+void usb_dac_set_blocked(bool blocked)
+{
+    dac_blocked = blocked;
+    if (!dac_monitor_id)
+        return;
+    if (blocked)
+    {
+        /* Give the output back right away */
+        mutex_lock(&dac_mtx);
+        pump_stop();
+        mutex_unlock(&dac_mtx);
+    }
+    else
+        queue_post(&dac_queue, DAC_EV_CHECK, 0);
 }
 
 bool usb_audio_get_active(void)

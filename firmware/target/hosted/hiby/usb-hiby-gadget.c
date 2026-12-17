@@ -120,7 +120,7 @@ static void apply_usb_audio(void)
     }
 
     bool want = dac_should_run();
-    bool active = usb_audio_get_active();
+    bool active = usb_dac_attached();
 
     if (want && !active) {
         /* enable_usb_audio() returns false if applied before audio_init()
@@ -175,7 +175,7 @@ void usb_set_hid(bool enable)
     if (_usb_mode < 0)
         return;
     int mode = _usb_mode;
-    if (usb_audio_get_active())
+    if (usb_dac_attached())
         disable_usb_audio();
     _usb_mode = -1;
     hiby_set_usb_mode(mode);
@@ -218,7 +218,7 @@ void hiby_set_usb_mode(int mode) {
         return;
 
     /* Drop any active DAC before reconfiguring the base gadget. */
-    if (usb_audio_get_active())
+    if (usb_dac_attached())
         disable_usb_audio();
 
     /* Set the mode first so enable_adb()/dac_should_run() see it. */
@@ -234,10 +234,22 @@ void hiby_set_usb_mode(int mode) {
 /* TODO: implement usb detection properly */
 int usb_detect(void)
 {
+    static int last_status = -1;
+
 #ifdef HAVE_GENERAL_PURPOSE_LED
     led_hw_on();
 #endif
-    return power_input_status() == POWER_INPUT_USB_CHARGER ? USB_INSERTED : USB_EXTRACTED;
+    int status = power_input_status() == POWER_INPUT_USB_CHARGER ?
+                 USB_INSERTED : USB_EXTRACTED;
+
+    /* Called each tick by usb_tick(): the USB DAC looks at the controller
+     * only while USB power is in, and is woken when it comes or goes */
+    if (status != last_status)
+    {
+        last_status = status;
+        usb_dac_power_changed();
+    }
+    return status;
 }
 
 static void set_mass_storage_lun(void)
@@ -256,9 +268,9 @@ void usb_enable(bool on)
     logf(">>>>>>>>>>>>>>>>> usb_enable(%d)\n", on);
     logf("usb enable %d %d\n", on, _usb_mode);
 
-    /* ADB binds the UDC itself, and so does the USB-DAC while it is active,
+    /* ADB binds the UDC itself, and so does the USB-DAC while it is set up,
      * so leave the UDC alone in those cases. */
-    if (_usb_mode == USB_MODE_ADB || usb_audio_get_active())
+    if (_usb_mode == USB_MODE_ADB || usb_dac_attached())
         return;
 
     // Re-arm the LUN on each connect, otherwise the disk is only exported the first time.
@@ -351,9 +363,10 @@ void enable_adb(void) {
     // Let the vendor respawner mount functionfs and run adbd, which binds the UDC.
     system("/sbin/adbserver.sh 440 &");
 
-    /* uac_sa is bound by the same auto-bind; start pumping /dev/uac_sa. */
+    /* uac_sa is bound by the same auto-bind; the DAC takes over once a
+     * computer configures it. */
     if (with_dac)
-        usb_dac_start();
+        usb_dac_attach();
 }
 
 
@@ -455,10 +468,6 @@ bool enable_usb_audio(void)
     if (!pcm_is_initialized())
         return false;
 
-    /* The DAC hands the output path to the host's PCM; stop local playback
-     * first (it can't restart while the DAC is active). */
-    audio_stop();
-
     /* Standalone DAC: tear down the other gadget functions first. */
     disable_mass_storage();
     disable_adb();
@@ -495,14 +504,15 @@ bool enable_usb_audio(void)
      * it. This creates /dev/uac_sa. */
     sysfs_set_string(USB_GADGET_PATH "/UDC", "13500000.otg_new");
 
-    return usb_dac_start();
+    /* Local playback goes on until a computer configures the DAC */
+    return usb_dac_attach();
 }
 
 void disable_usb_audio(void)
 {
     logf(">>>>>>>>>>>>>>>>> disable_usb_audio()\n");
 
-    usb_dac_stop();
+    usb_dac_detach();
 
     /* Unbind the UDC and tear the function down so the next mode starts
      * from a clean gadget. */
