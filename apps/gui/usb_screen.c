@@ -30,9 +30,9 @@
 #include "usb.h"
 #if defined(HAVE_USBSTACK)
 #include "usb_core.h"
+#endif
 #ifdef USB_ENABLE_HID
 #include "usb_keymaps.h"
-#endif
 #endif
 #include "settings.h"
 #include "led.h"

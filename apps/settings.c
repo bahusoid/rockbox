@@ -1157,6 +1157,10 @@ void settings_apply(bool read_disk)
     set_touch_scrollbar_width(global_settings.touchscreen_scrollbar_width_mm);
 #endif
 
+#if defined(USB_ENABLE_HID) && !defined(HAVE_USBSTACK)
+    /* Hosted gadgets compose the HID function themselves: before the mode */
+    usb_set_hid(global_settings.usb_hid);
+#endif
 #if !defined(SIMULATOR) && !defined(USB_NONE) && (defined(HAVE_USB_ADB) || defined(HAVE_USB_POWER))
     usb_set_mode(global_settings.usb_mode);
 #endif

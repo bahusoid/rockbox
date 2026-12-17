@@ -39,6 +39,9 @@
 #include "pcm_sampr.h"
 #include "usb_ch9.h"
 #include "usb-dac-hiby.h"
+#ifdef USB_ENABLE_HID
+#include "usb-hid-hiby.h"
+#endif
 
 #ifdef HAVE_GENERAL_PURPOSE_LED
 #include "led-general-purpose.h"
@@ -48,13 +51,13 @@
 #include "logf.h"
 #include <stdio.h>
 
-/* Configfs root of the gadget created by usb_init_device() */
-#define USB_GADGET_PATH   "/sys/kernel/config/usb_gadget/adb_demo"
-
 static int _usb_mode = -1;
 static bool _usb_init = false;
 static bool is_adb_running = false;
 static int _usb_audio = 0;   /* usb_audio setting: 0 never .. 3 while mass-storage */
+#ifdef USB_ENABLE_HID
+static bool _usb_hid = true; /* usb_hid setting */
+#endif
 
 void enable_adb(void);
 void enable_mass_storage(void);
@@ -141,6 +144,44 @@ void usb_set_audio(int value)
     apply_usb_audio();
 }
 
+/* USB HID: the HID function rides along in the gadgets that are bound
+ * anyway, the USB DAC (standalone or next to adb) and mass storage. Plain
+ * adb stays a single-interface device, and charge-only binds nothing.
+ * Linked after the DAC, whose vendor function hard-codes interfaces 0-1. */
+static void hid_link(void)
+{
+#ifdef USB_ENABLE_HID
+    if (_usb_hid)
+        usb_hid_hiby_link();
+#endif
+}
+
+static void hid_unlink(void)
+{
+#ifdef USB_ENABLE_HID
+    usb_hid_hiby_unlink();
+#endif
+}
+
+#ifdef USB_ENABLE_HID
+/* The usb_hid setting's callback (also applied by settings_apply()) */
+void usb_set_hid(bool enable)
+{
+    if (_usb_hid == enable)
+        return;
+    _usb_hid = enable;
+
+    /* Rebuild the current gadget with or without it */
+    if (_usb_mode < 0)
+        return;
+    int mode = _usb_mode;
+    if (usb_audio_get_active())
+        disable_usb_audio();
+    _usb_mode = -1;
+    hiby_set_usb_mode(mode);
+}
+#endif
+
 /* Compose uac_sa into the adb config, linked FIRST so the audio interfaces
  * are 0-1 (the vendor uac_sa function hard-codes them), with the DAC VID/PID
  * + IAD descriptor. Returns true if it composed the DAC. Skipped before
@@ -161,6 +202,7 @@ static bool adb_compose_dac(void)
     sysfs_set_int(USB_GADGET_PATH "/functions/uac_sa.a/c_ssize", 2);
     sysfs_set_int(USB_GADGET_PATH "/functions/uac_sa.a/c_srate", USB_DAC_SAMPLE_RATE);
     system("ln -sf " USB_GADGET_PATH "/functions/uac_sa.a " USB_GADGET_PATH "/configs/c.1/");
+    hid_link();
     sysfs_set_string(USB_GADGET_PATH "/configs/c.1/strings/0x409/configuration", "uac,adb");
     return true;
 }
@@ -324,6 +366,8 @@ void disable_adb(void) {
         sysfs_set_string("/sys/kernel/config/usb_gadget/adb_demo/UDC", "\n");
     }
 
+    hid_unlink();
+
     // Unlink the adb function from config (the function is left in place and
     // reused, so re-creating it in enable_adb can't block)
     if (access("/sys/kernel/config/usb_gadget/adb_demo/configs/c.1/ffs.adb", F_OK) == 0) {
@@ -364,11 +408,14 @@ void enable_mass_storage(void) {
     sysfs_set_int("/sys/kernel/config/usb_gadget/adb_demo/configs/c.1/MaxPower", 120);
 
     system("ln -s /sys/kernel/config/usb_gadget/adb_demo/functions/mass_storage.0 /sys/kernel/config/usb_gadget/adb_demo/configs/c.1/");
+    hid_link();
 
     set_mass_storage_lun();
 }
 
 void disable_mass_storage(void) {
+    hid_unlink();
+
     // Remove the mass_storage.0 link to config
     if (access("/sys/kernel/config/usb_gadget/adb_demo/configs/c.1/mass_storage.0", F_OK) == 0) {
         system("rm /sys/kernel/config/usb_gadget/adb_demo/configs/c.1/mass_storage.0");
@@ -441,6 +488,7 @@ bool enable_usb_audio(void)
 
     system("ln -sf " USB_GADGET_PATH "/functions/uac_sa.a "
            USB_GADGET_PATH "/configs/c.1/");
+    hid_link();
 
     /* Bind the UDC ourselves -- in charge mode the usb thread is power-only,
      * and usb_enable() bails while the DAC is active, so nothing else binds
@@ -460,6 +508,8 @@ void disable_usb_audio(void)
      * from a clean gadget. */
     if (access(USB_GADGET_PATH "/UDC", F_OK) == 0)
         sysfs_set_string(USB_GADGET_PATH "/UDC", "\n");
+
+    hid_unlink();
 
     if (access(USB_GADGET_PATH "/configs/c.1/uac_sa.a", F_OK) == 0)
         system("rm " USB_GADGET_PATH "/configs/c.1/uac_sa.a");
