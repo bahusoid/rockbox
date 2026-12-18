@@ -18,23 +18,37 @@
  *
  ****************************************************************************/
 
-/* Host-PCM pump for the HiBy USB DAC gadget mode.
+/* Host PCM for the HiBy USB DAC gadget mode.
  *
- * The vendor kernel's UAC gadget function "uac_sa" exposes the char device
- * /dev/uac_sa, which delivers the host's PCM: the isochronous OUT frames are
- * converted to left-justified S16-in-S32 stereo and queued in a kernel ring,
- * drained with read(). read() is non-blocking and returns -1 until at least
- * the requested count (which must be <= the kernel ring/2) is buffered.
+ * The vendor kernel's UAC2 gadget function "uac_sa" (a fork of f_uac2)
+ * exposes the char device /dev/uac_sa. Whatever the function's c_srate,
+ * c_ssize and c_chmask, it offers the host fixed alternatives: 32, 44.1,
+ * 48, 88.2, 96, 176.4, 192, 352.8 and 384 kHz, 16-, 24- or 32-bit PCM, and
+ * native DSD (alt 4). The host picks one when it starts a stream. The
+ * driver converts the PCM to left-justified S32 stereo, into a kernel ring
+ * of ~170 ms (sized for the rate), and its asynchronous feedback endpoint
+ * asks the host for more or less to keep that ring half full. So whoever
+ * reads it sets the pace, and the ring is the jitter buffer: no ring of our
+ * own is needed, and nothing has to be resampled as long as the output
+ * plays at the host's rate.
  *
- * A pump thread drains it into a small single-producer/single-consumer
- * ring, the mixer's get_more callback hands that PCM to the CS43131 through
- * the normal ALSA output path, the same way firmware/usbstack/usb_audio.c
- * drives its host-PCM playback.
+ * The driver's file operations (no poll(), all non-blocking):
+ *  - read() returns the count asked for (at most half the ring) once that
+ *    much is there, else 0. It returns -1 before the first stream, and once
+ *    after the host changed the rate or the format (that is: started a
+ *    stream).
+ *  - ioctl 0 tells whether the ring is at least half full, ioctl 1 gives
+ *    the format, the rate the host set (44.1 kHz until it sets one) and the
+ *    bits (always 32), and acknowledges a change like read() does.
+ *
+ * The mixer's get_more callback reads it directly: wait for the ring to be
+ * half full, then take a chunk per call. On a new rate it plays silence and
+ * leaves the kernel ring to fill while a Rockbox thread switches the
+ * output to that rate.
  */
 
 #include <errno.h>
 #include <fcntl.h>
-#include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -57,162 +71,110 @@
 #include "logf.h"
 
 #define UAC_SA_DEV        "/dev/uac_sa"
-/* ioctl: fills int[3] = { fmt, rate_hz, bits } */
-#define UAC_SA_GET_STATUS 1
-/* uac_sa delivers S32 stereo: 8 bytes per frame */
-#define UAC_SA_FRAME_SIZE 8
+#define UAC_SA_HALF_FULL  0     /* ioctl: int, 1 once the ring is half full */
+#define UAC_SA_GET_STATUS 1     /* ioctl: int[3] = { format, rate_hz, bits } */
+#define UAC_SA_FMT_PCM    1
+#define UAC_SA_FMT_DSD    2     /* native DSD: we can't play it */
+#define UAC_SA_FRAME_SIZE 8     /* S32 stereo */
 
-/* Ring of S16 stereo frames. A power of two so head/tail wrap cleanly. */
-#define DAC_RING_FRAMES   8192  /* ~186 ms at 44.1 kHz */
-#define DAC_CHUNK_FRAMES  512   /* mixer buffer granularity */
-/* one read()'s worth. Must stay <= the kernel ring/2 */
-#define DAC_READ_BYTES    (DAC_CHUNK_FRAMES * UAC_SA_FRAME_SIZE)
+#define DAC_CHAN          PCM_MIXER_CHAN_USBAUDIO
+/* One mixer frame. Read at once: at most half the smallest kernel ring
+ * (64 KB, at 48 kHz and below). */
+#define DAC_CHUNK_FRAMES  MIX_FRAME_SAMPLES
 
-static int16_t dac_ring[DAC_RING_FRAMES * 2];
-static volatile unsigned int dac_head;  /* frames produced; pump only */
-static volatile unsigned int dac_tail;  /* frames consumed; mixer only */
-static pthread_t dac_thread;
-static volatile bool dac_running;
-static volatile long dac_sound_tick;    /* last time the host sent sound */
 static int dac_fd = -1;
+static volatile bool dac_running;
+static volatile bool dac_pcm = true;        /* the host sends PCM, not DSD */
+static volatile unsigned int dac_rate;      /* the host's, as last seen */
+static volatile unsigned int dac_play_rate; /* the output's */
+static volatile long dac_sound_tick;        /* last time the host sent sound */
+static bool dac_buffering;                  /* callback's */
 
-/* Mixer callback (PCM feed context). Returns the next chunk from the ring,
- * zero-padded with silence on underrun so the stream never stalls. Double
- * buffered so the returned pointer stays valid until the following call. */
+/* Callback context, or the Rockbox thread while the channel is stopped:
+ * what is the host sending now? Also acknowledges a change. */
+static void dac_read_status(void)
+{
+    int st[3] = { 0, 0, 0 };
+
+    if (ioctl(dac_fd, UAC_SA_GET_STATUS, st) < 0)
+        return;
+    dac_pcm = st[0] != UAC_SA_FMT_DSD;
+    if (st[1] >= SAMPR_8 && st[1] <= SAMPR_384)
+        dac_rate = st[1];
+}
+
+static bool dac_half_full(void)
+{
+    int half = 0;
+    return ioctl(dac_fd, UAC_SA_HALF_FULL, &half) == 0 && half;
+}
+
+/* Mixer callback (PCM callback context: never blocks). Silence while the
+ * kernel ring fills up, else the next chunk of it. Double buffered so the
+ * returned pointer stays valid until the following call. */
 static void dac_get_more(const void **start, size_t *size)
 {
+    static int32_t in[DAC_CHUNK_FRAMES * 2];
     static int16_t out[2][DAC_CHUNK_FRAMES * 2];
     static int which;
-    int16_t *buf;
-
-    which ^= 1;
-    buf = out[which];
-
-    unsigned int tail = dac_tail;
-    unsigned int avail = dac_head - tail;         /* wrap-safe */
-    avail = MIN(avail, DAC_CHUNK_FRAMES);
-
-    for (unsigned int i = 0; i < avail; i++)
-    {
-        unsigned int idx = (tail + i) & (DAC_RING_FRAMES - 1);
-        buf[2 * i]     = dac_ring[2 * idx];
-        buf[2 * i + 1] = dac_ring[2 * idx + 1];
-    }
-    memset(&buf[2 * avail], 0,
-           (DAC_CHUNK_FRAMES - avail) * 2 * sizeof(int16_t));
-    dac_tail = tail + avail;
+    int16_t *buf = out[which ^= 1];
+    int frames = 0;
 
     *start = buf;
-    *size = DAC_CHUNK_FRAMES * 2 * sizeof(int16_t);
-}
+    *size = sizeof(out[0]);
 
-/* Drain /dev/uac_sa into the ring. The driver's only file
- * operations are open/read/ioctl (there is no poll()), so retry with a
- * short sleep when the host has not queued a full chunk yet.
- *
- * This is a raw pthread, not a Rockbox thread, so it must use usleep()
- * rather than the cooperative sleep() (which only the scheduler's own
- * threads may call). */
-static void *dac_pump_thread(void *arg)
-{
-    int32_t rbuf[DAC_READ_BYTES / sizeof(int32_t)];
-    (void)arg;
-
-    while (dac_running)
+    if (dac_buffering)
     {
-        unsigned int head = dac_head;
-
-        /* Leave room for a full read; else wait for the mixer to drain */
-        if (head - dac_tail > DAC_RING_FRAMES - DAC_CHUNK_FRAMES)
-        {
-            usleep(1000);
-            continue;
-        }
-
-        ssize_t n = read(dac_fd, rbuf, DAC_READ_BYTES);
-        if (n <= 0)
-        {
-            usleep(1000);       /* no host data queued yet */
-            continue;
-        }
-
-        int frames = n / UAC_SA_FRAME_SIZE;
-        int16_t sound = 0;
-        for (int i = 0; i < frames; i++)
-        {
-            unsigned int idx = (head + i) & (DAC_RING_FRAMES - 1);
-            dac_ring[2 * idx]     = (int16_t)(rbuf[2 * i]     >> 16);
-            dac_ring[2 * idx + 1] = (int16_t)(rbuf[2 * i + 1] >> 16);
-            sound |= dac_ring[2 * idx] | dac_ring[2 * idx + 1];
-        }
-        dac_head = head + frames;
-        if (sound)
-            dac_sound_tick = current_tick;
+        /* Nothing is read meanwhile, so look for a change here. A new rate
+         * waits for the output to switch, its data kept in the kernel. */
+        dac_read_status();
+        if (dac_rate != dac_play_rate || !dac_half_full())
+            goto pad;
+        dac_buffering = false;
     }
 
-    return NULL;
+    ssize_t n = read(dac_fd, in, sizeof(in));
+    if (n <= 0)
+    {
+        /* -1: a new stream, rate or format, or no stream yet.
+         *  0: an underrun, or the host stopped streaming. */
+        if (n < 0)
+            dac_read_status();
+        dac_buffering = true;
+        goto pad;
+    }
+    if (!dac_pcm)
+        goto pad;           /* DSD bits as PCM would be loud noise */
+
+    frames = n / UAC_SA_FRAME_SIZE;
+    int16_t sound = 0;
+    for (int i = 0; i < 2 * frames; i++)
+    {
+        buf[i] = in[i] >> 16;
+        sound |= buf[i];
+    }
+    if (sound)
+        dac_sound_tick = current_tick;
+
+pad:
+    memset(&buf[2 * frames], 0, (DAC_CHUNK_FRAMES - frames) * 2 * sizeof(int16_t));
 }
 
-/* Start pumping the host's PCM into the mixer. The node exists: attach
- * waited for it. */
-static bool pump_start(void)
+/* Rockbox thread: (re)start the channel at the host's rate */
+static void play_at(unsigned int rate)
 {
     static const struct mixer_play_cbs cbs = { .get_more = dac_get_more };
 
-    dac_fd = open(UAC_SA_DEV, O_RDWR);
-    if (dac_fd < 0)
-    {
-        logf("uac_sa open failed (%d)", errno);
-        return false;
-    }
+    /* Takes the PCM lock: the callback isn't running once it returns */
+    mixer_channel_stop(DAC_CHAN);
 
-    int rate = USB_DAC_SAMPLE_RATE;
-#ifdef LOGF_ENABLE
-    // Both on Windows and Linux it always returns 44100 instead of requested rate (which indicates some generic issue).
-    // But since we hardcoded the only supported rate with USB_DAC_SAMPLE_RATE in gadget config (see usb-hiby-gadget.c),
-    // it should be safe to ignore the mismatch and just log it for debugging purposes.
-    int st[3] = {0, 0, 0};
-    int status_ok = ioctl(dac_fd, UAC_SA_GET_STATUS, st);
-    int reported_rate = st[1];
-    if (reported_rate && reported_rate != rate)
-    {
-        logf("uac_sa rate mismatch: ioctl %d, reported %d, expected %d",
-             status_ok, reported_rate, rate);
-    }
-#endif
+    logf("usb dac: %u Hz", rate);
+    dac_play_rate = rate;
     mixer_set_frequency(rate);
 
-    dac_head = dac_tail = 0;
-    dac_sound_tick = current_tick - HZ;
-    dac_running = true;
-    if (pthread_create(&dac_thread, NULL, dac_pump_thread, NULL) != 0)
-    {
-        logf("uac_sa pump thread failed");
-        dac_running = false;
-        close(dac_fd);
-        dac_fd = -1;
-        return false;
-    }
-
-    mixer_channel_set_amplitude(PCM_MIXER_CHAN_USBAUDIO, MIX_AMP_UNITY);
-    mixer_channel_play_data(PCM_MIXER_CHAN_USBAUDIO, &cbs, NULL, 0);
-    return true;
-}
-
-static void pump_stop(void)
-{
-    if (!dac_running)
-        return;
-
-    dac_running = false;
-    pthread_join(dac_thread, NULL);
-    mixer_channel_stop(PCM_MIXER_CHAN_USBAUDIO);
-
-    if (dac_fd >= 0)
-    {
-        close(dac_fd);
-        dac_fd = -1;
-    }
+    dac_buffering = true;
+    mixer_channel_set_amplitude(DAC_CHAN, MIX_AMP_UNITY);
+    mixer_channel_play_data(DAC_CHAN, &cbs, NULL, 0);
 }
 
 /* ---- in use only while a computer is connected ----
@@ -226,7 +188,10 @@ static void pump_stop(void)
  * attach/detach, or by usb_dac_power_changed() when USB power comes or
  * goes. The state file can't wake it: it changes with a sysfs notify, not
  * a uevent. (All Rockbox threads share one OS thread here, so nothing may
- * block on the file either.) */
+ * block on the file either.)
+ *
+ * While the DAC plays, a tick task wakes the thread when the host's rate
+ * changes, so it switches the output promptly. */
 
 #define UDC_STATE   "/sys/class/udc/13500000.otg_new/state"
 
@@ -238,6 +203,56 @@ static struct mutex dac_mtx;
 static unsigned int dac_monitor_id;
 static bool dac_attached;
 static bool dac_blocked;
+
+static volatile bool dac_switch_posted;
+
+/* Tick: the callback saw a new rate. Post once, the thread switches. */
+static void dac_tick(void)
+{
+    if (dac_rate != dac_play_rate && !dac_switch_posted)
+    {
+        dac_switch_posted = true;
+        queue_post(&dac_queue, DAC_EV_CHECK, 0);
+    }
+}
+
+/* Start taking the host's PCM. The node exists: attach waited for it. */
+static bool pump_start(void)
+{
+    /* Close-on-exec: a helper spawned meanwhile mustn't keep it open (the
+     * driver allows one opener) */
+    dac_fd = open(UAC_SA_DEV, O_RDONLY | O_CLOEXEC);
+    if (dac_fd < 0)
+    {
+        logf("uac_sa open failed (%d)", errno);
+        return false;
+    }
+
+    /* The rate of the host's stream, if it already set one */
+    dac_rate = SAMPR_44;
+    dac_pcm = true;
+    dac_read_status();
+
+    dac_sound_tick = current_tick - HZ;
+    dac_switch_posted = false;
+    dac_running = true;
+    play_at(dac_rate);
+    tick_add_task(dac_tick);
+    return true;
+}
+
+static void pump_stop(void)
+{
+    if (!dac_running)
+        return;
+
+    tick_remove_task(dac_tick);
+    mixer_channel_stop(DAC_CHAN);
+    dac_running = false;
+
+    close(dac_fd);
+    dac_fd = -1;
+}
 
 static bool usb_powered(void)
 {
@@ -259,6 +274,7 @@ static bool host_connected(void)
 static void dac_check(void)
 {
     mutex_lock(&dac_mtx);
+    dac_switch_posted = false;
 
     bool want = dac_attached && !dac_blocked && host_connected();
     if (want && !dac_running)
@@ -271,6 +287,11 @@ static void dac_check(void)
     else if (!want && dac_running)
     {
         pump_stop();
+    }
+    else if (dac_running && dac_rate != dac_play_rate)
+    {
+        /* The host started a stream at another rate */
+        play_at(dac_rate);
     }
 
     mutex_unlock(&dac_mtx);
@@ -366,6 +387,13 @@ void usb_dac_set_blocked(bool blocked)
 bool usb_audio_get_active(void)
 {
     return dac_running;
+}
+
+/* The output's rate, the host's stream's (or the driver's default until
+ * the host starts one) */
+unsigned int usb_dac_get_rate(void)
+{
+    return dac_running ? dac_play_rate : 0;
 }
 
 /* A paused host player may keep the stream running, with silence */

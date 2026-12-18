@@ -22,16 +22,15 @@
 
 #include <stdbool.h>
 
-#define USB_DAC_SAMPLE_RATE SAMPR_48
-
 /**
- * Host-PCM pump for the HiBy USB DAC gadget mode: drains /dev/uac_sa
- * into the PCM mixer.
+ * Host PCM for the HiBy USB DAC gadget mode: plays /dev/uac_sa through
+ * the PCM mixer, at whatever rate the host picked.
  *
  * The gadget driver attaches the DAC once the uac_sa function is bound and
  * detaches it before tearing the function down. In between, the DAC takes
  * the output (stops local playback, starts the pump) only while a computer
  * has the device configured; usb_audio_get_active() says whether it does.
+ * The output follows the rate of the host's stream.
  *
  * usb_dac_attach() returns false if the uac_sa device never appears; the
  * caller should fall back to a safe USB mode.
@@ -49,5 +48,8 @@ void usb_dac_set_blocked(bool blocked);
 
 /* Whether the host sent anything but silence within the last second */
 bool usb_dac_has_sound(void);
+
+/* The output's sample rate while the DAC has it, else 0 */
+unsigned int usb_dac_get_rate(void);
 
 #endif /* __USB_DAC_HIBY_H__ */

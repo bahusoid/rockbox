@@ -32,7 +32,6 @@
 
 #include "system.h"
 #include "kernel.h"
-#include "pcm_sampr.h"
 #include "action.h"
 #include "backlight.h"
 #include "font.h"
@@ -184,18 +183,25 @@ static void draw_volume(struct screen *d, struct dac_layout *l)
     draw_text(d, &l->volume, buf);
 }
 
-static void draw_all(struct screen *d, struct dac_layout *l, bool playing)
+/* The rate of the computer's stream */
+static void draw_rate(struct screen *d, struct dac_layout *l, unsigned int rate)
 {
     char buf[32];
+
+    snprintf(buf, sizeof(buf), "%u.%u kHz", rate / 1000, (rate % 1000) / 100);
+    draw_text(d, &l->rate, buf);
+}
+
+static void draw_all(struct screen *d, struct dac_layout *l, bool playing,
+                     unsigned int rate)
+{
     struct viewport *last = d->set_viewport(&l->parent);
 
     d->clear_viewport();
     d->update_viewport();
 
     draw_text(d, &l->title, str(LANG_USB_DAC_ACTIVE));
-    snprintf(buf, sizeof(buf), "%d.%d kHz", USB_DAC_SAMPLE_RATE / 1000,
-             (USB_DAC_SAMPLE_RATE % 1000) / 100);
-    draw_text(d, &l->rate, buf);
+    draw_rate(d, l, rate);
     if (l->show_controls && hid_enabled())
         draw_controls(d, &l->controls, playing);
     draw_volume(d, l);
@@ -265,6 +271,7 @@ int usb_dac_screen(void)
     bool seeking = false;
     long next_seek = 0;
     bool playing = usb_dac_has_sound();
+    unsigned int rate = usb_dac_get_rate();
     int last_volume = global_status.volume;
 #ifdef HAVE_TOUCHSCREEN
     enum touchscreen_mode old_mode = touchscreen_get_mode();
@@ -294,6 +301,7 @@ int usb_dac_screen(void)
     {
         bool lit = is_backlight_on(false);
         bool now_playing = usb_dac_has_sound();
+        unsigned int now_rate = usb_dac_get_rate();
         bool redraw_volume = global_status.volume != last_volume;
 
         if (now_playing)
@@ -313,9 +321,11 @@ int usb_dac_screen(void)
                 struct viewport *last = d->set_viewport(NULL);
 
                 if (full)
-                    draw_all(d, l, now_playing);
+                    draw_all(d, l, now_playing, now_rate);
                 else
                 {
+                    if (now_rate != rate)
+                        draw_rate(d, l, now_rate);
                     if (now_playing != playing && l->show_controls &&
                         hid_enabled())
                         draw_controls(d, &l->controls, now_playing);
@@ -327,6 +337,7 @@ int usb_dac_screen(void)
             full = false;
         }
         playing = now_playing;
+        rate = now_rate;
 
         /* Soft keylock works here as in the WPS */
         int action = get_action(CONTEXT_WPS|ALLOW_SOFTLOCK, HZ / 4);

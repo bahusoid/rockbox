@@ -182,15 +182,15 @@ void usb_set_hid(bool enable)
 }
 #endif
 
-/* Compose uac_sa into the adb config, linked FIRST so the audio interfaces
- * are 0-1 (the vendor uac_sa function hard-codes them), with the DAC VID/PID
- * + IAD descriptor. Returns true if it composed the DAC. Skipped before
- * audio_init() (no PCM mixer yet); re-applied once it is up. */
-static bool adb_compose_dac(void)
+/* The "uac_sa" function (host -> device audio) and an IAD device
+ * descriptor with the HiBy DAC VID/PID, so the host sees a USB DAC.
+ *
+ * HiBy's uac_sa ignores c_chmask/c_ssize/c_srate: it always offers stereo
+ * 32-384 kHz, 16/24/32-bit (and native DSD), the host picks, and
+ * usb-dac-hiby.c follows. They are set as HiBy's own uac_device_config.sh
+ * does, in case a kernel honours them. */
+static void dac_function_create(void)
 {
-    if (!dac_should_run() || !pcm_is_initialized())
-        return false;
-
     sysfs_set_string(USB_GADGET_PATH "/idVendor", "0x" USB_VID_STR);
     sysfs_set_string(USB_GADGET_PATH "/idProduct", "0x0004");
     sysfs_set_int(USB_GADGET_PATH "/bDeviceClass", USB_CLASS_MISC);
@@ -200,7 +200,19 @@ static bool adb_compose_dac(void)
     system("mkdir -p " USB_GADGET_PATH "/functions/uac_sa.a");
     sysfs_set_int(USB_GADGET_PATH "/functions/uac_sa.a/c_chmask", 3);
     sysfs_set_int(USB_GADGET_PATH "/functions/uac_sa.a/c_ssize", 2);
-    sysfs_set_int(USB_GADGET_PATH "/functions/uac_sa.a/c_srate", USB_DAC_SAMPLE_RATE);
+    sysfs_set_int(USB_GADGET_PATH "/functions/uac_sa.a/c_srate", SAMPR_48);
+}
+
+/* Compose uac_sa into the adb config, linked FIRST so the audio interfaces
+ * are 0-1 (the vendor uac_sa function hard-codes them), with the DAC VID/PID
+ * + IAD descriptor. Returns true if it composed the DAC. Skipped before
+ * audio_init() (no PCM mixer yet); re-applied once it is up. */
+static bool adb_compose_dac(void)
+{
+    if (!dac_should_run() || !pcm_is_initialized())
+        return false;
+
+    dac_function_create();
     system("ln -sf " USB_GADGET_PATH "/functions/uac_sa.a " USB_GADGET_PATH "/configs/c.1/");
     hid_link();
     sysfs_set_string(USB_GADGET_PATH "/configs/c.1/strings/0x409/configuration", "uac,adb");
@@ -472,21 +484,7 @@ bool enable_usb_audio(void)
     disable_mass_storage();
     disable_adb();
 
-    /* Build the "uac_sa" function: stereo, 16-bit, capture (host->device).
-     * Set all three explicitly: the kernel's defaults are 3/2/64000, so at
-     * least the 64 kHz capture rate must always be overridden. */
-    system("mkdir -p " USB_GADGET_PATH "/functions/uac_sa.a");
-    sysfs_set_int(USB_GADGET_PATH "/functions/uac_sa.a/c_chmask", 3);
-    sysfs_set_int(USB_GADGET_PATH "/functions/uac_sa.a/c_ssize", 2);
-    sysfs_set_int(USB_GADGET_PATH "/functions/uac_sa.a/c_srate", USB_DAC_SAMPLE_RATE);
-
-    /* Present an IAD audio device with the HiBy DAC VID/PID so the host
-     * recognises it as a USB DAC. */
-    sysfs_set_int(USB_GADGET_PATH "/bDeviceClass", USB_CLASS_MISC);
-    sysfs_set_int(USB_GADGET_PATH "/bDeviceSubClass", 2);
-    sysfs_set_int(USB_GADGET_PATH "/bDeviceProtocol", 1);
-    sysfs_set_string(USB_GADGET_PATH "/idVendor", "0x" USB_VID_STR);
-    sysfs_set_string(USB_GADGET_PATH "/idProduct", "0x0004");
+    dac_function_create();
 
     system("mkdir -p " USB_GADGET_PATH "/configs/c.1/strings/0x409");
     sysfs_set_string(USB_GADGET_PATH
