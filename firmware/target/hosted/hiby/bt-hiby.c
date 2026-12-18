@@ -483,6 +483,11 @@ static bool route_to_sink(const char *mac, const char *known_name)
 
     snprintf(dev, sizeof(dev), "bluealsa:DEV=%s,PROFILE=a2dp", mac);
 
+#ifdef HAVE_BT_AVRCP_METADATA
+    /* The sink may ask for the track as soon as it's connected */
+    hiby_bt_avrcp_work(true);
+#endif
+
     /* Opens and sets up the sink while the current output keeps playing,
      * so the connection is complete before anything is played on it. */
     if (pcm_alsa_route_hotplug(dev, BT_ROUTE_OPEN_TIMEOUT_MS) < 0)
@@ -947,6 +952,13 @@ static int poll_timeout(void)
             next = now + rx;
     }
 #endif
+#ifdef HAVE_BT_AVRCP_METADATA
+    {
+        int avrcp = hiby_bt_avrcp_timeout();
+        if (avrcp >= 0 && (!next || now + avrcp < next))
+            next = now + avrcp;
+    }
+#endif
 
     if (!next)
         return -1;
@@ -1028,6 +1040,10 @@ static void *bt_thread(void *arg)
             reconcile_at = 0;
             reconcile();
         }
+
+#ifdef HAVE_BT_AVRCP_METADATA
+        hiby_bt_avrcp_work(route_connected(NULL));
+#endif
     }
 
     return NULL;
@@ -1051,6 +1067,10 @@ void hiby_bt_init(void)
         fcntl(wake_pipe[i], F_SETFL, fcntl(wake_pipe[i], F_GETFL) | O_NONBLOCK);
         fcntl(wake_pipe[i], F_SETFD, FD_CLOEXEC);
     }
+
+#ifdef HAVE_BT_AVRCP_METADATA
+    hiby_bt_avrcp_init();
+#endif
 
     pthread_attr_init(&attr);
     pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);

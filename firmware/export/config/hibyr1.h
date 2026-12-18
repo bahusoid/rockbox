@@ -62,6 +62,8 @@
 #define HAVE_HIBY_BLUETOOTH
 /* Bluetooth receiver (A2DP sink) mode */
 #define HAVE_BT_RECEIVER
+/* Track info to Bluetooth headsets and cars (AVRCP) */
+#define HAVE_BT_AVRCP_METADATA
 
 /* We don't have hardware controls */
 #define HAVE_SW_TONE_CONTROLS

@@ -110,4 +110,17 @@ int hiby_bt_exec(const char *cmd, char *out, size_t out_len, int timeout_ms);
 pid_t hiby_bt_spawn(char *const argv[], int *out_fd);
 void hiby_bt_kill(pid_t pid, int fd);
 
+/* Wake the manager thread. Any thread, also from a signal handler. */
+void hiby_bt_wake(void);
+
+#ifdef HAVE_BT_AVRCP_METADATA
+/* Track info for AVRCP (bt-avrcp-hiby.c). Init from hiby_bt_init(); the
+ * rest on the manager thread: send what changed while a sink is
+ * connected, and the time in ms until it wants to run again (-1: no
+ * need). */
+void hiby_bt_avrcp_init(void);
+void hiby_bt_avrcp_work(bool connected);
+int hiby_bt_avrcp_timeout(void);
+#endif
+
 #endif /* BT_HIBY_H */

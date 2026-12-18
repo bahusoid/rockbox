@@ -161,6 +161,9 @@ target/hosted/hiby/bt-hiby.c
 target/hosted/hiby/bt-rx-hiby.c
 target/hosted/hiby/bt-rx-aptx-blob.S
 #endif
+#ifdef HAVE_BT_AVRCP_METADATA
+target/hosted/hiby/bt-avrcp-hiby.c
+#endif
 #endif
 #endif
 #endif
