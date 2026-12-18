@@ -40,6 +40,10 @@
 #include "panic.h"
 #include "timer.h"
 #include "../../kernel/thread-internal.h"
+#ifdef HOSTED_TICK_LCD_OFF_SLACK_NS
+#include <sys/prctl.h>
+#include "lcd.h"
+#endif
 
 /* Forward-declaration */
 void interrupt(void);
@@ -193,9 +197,24 @@ static void *tick_thread(void *arg)
     sigfillset(&all);
     pthread_sigmask(SIG_BLOCK, &all, NULL);
 
+#ifdef HOSTED_TICK_LCD_OFF_SLACK_NS
+    bool slack = false;
+#endif
+
     clock_gettime(CLOCK_MONOTONIC, &next);
     for (;;)
     {
+#ifdef HOSTED_TICK_LCD_OFF_SLACK_NS
+        /* With the display off nothing needs a precise tick: let the kernel
+         * fire it late, together with a wakeup that happens anyway (the
+         * audio driver's timer...), rather than wake the CPU on its own. */
+        if (slack == lcd_active())
+        {
+            slack = !slack;
+            prctl(PR_SET_TIMERSLACK,
+                  slack ? HOSTED_TICK_LCD_OFF_SLACK_NS : 0, 0, 0, 0);
+        }
+#endif
         next.tv_nsec += tick_interval_ns;
         while (next.tv_nsec >= 1000000000L)
         {

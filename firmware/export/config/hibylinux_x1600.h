@@ -6,6 +6,8 @@
 /* The X1600 audio driver signals a period every 5 ms whatever the period
  * size: feed ALSA from the tick instead of from 200 SIGIOs a second */
 #define PCM_ALSA_TICK_PUMP
+/* Screen off: let the tick ride along with that 5 ms audio timer */
+#define HOSTED_TICK_LCD_OFF_SLACK_NS 5000000
 #endif
 /* USB */
 #define HAVE_USB_ADB
