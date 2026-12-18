@@ -27,6 +27,7 @@
  *
  * To make the async callback safer, an alternative stack is installed, since
  * it's run from a signal hanlder (which otherwise uses the user stack).
+ * With PCM_ALSA_TICK_PUMP the tick task tops it up instead (no SIGIO).
  *
  * Hot-pluggable outputs (e.g. a Bluetooth A2DP sink, see
  * pcm_alsa_device_is_hotplug()) work differently. Their ALSA calls can block
@@ -38,7 +39,8 @@
  *
  * Threading rules for this file:
  *  - Rockbox threads (all running on the process main thread) and the SIGIO
- *    handler may only do fast ALSA calls on the local handle.
+ *    handler (or the tick pump) may only do fast ALSA calls on the local
+ *    handle.
  *  - Ext threads are plain pthreads: no Rockbox kernel calls (sleep, yield,
  *    queues...). They only take pcm_mtx for short sections (never across an
  *    ALSA call on their own handle) and never hold ext->mtx while taking it.
@@ -114,8 +116,10 @@ static snd_pcm_sframes_t period_size;
 static sample_t *frames = NULL;
 
 static snd_async_handler_t *ahandler = NULL;
+#ifndef PCM_ALSA_TICK_PUMP
 static long signal_stack[SIGSTKSZ/sizeof(long)];
 static bool signal_stack_installed = false;
+#endif
 static bool cleanup_registered = false;
 
 static const char *playback_dev = DEFAULT_PLAYBACK_DEVICE;
@@ -625,6 +629,7 @@ static void local_pump_locked(snd_pcm_t *handle)
     }
 }
 
+#ifndef PCM_ALSA_TICK_PUMP
 static void async_callback(snd_async_handler_t *ahandler)
 {
     snd_pcm_t *h;
@@ -648,6 +653,32 @@ static void async_callback(snd_async_handler_t *ahandler)
 
     pthread_mutex_unlock(&pcm_mtx);
 }
+#else /* PCM_ALSA_TICK_PUMP */
+/* Some drivers (the Ingenic X1600 one on HiBy players) signal a period
+ * every few milliseconds whatever period size was asked for, so SIGIO
+ * interrupts the main thread hundreds of times a second for mostly nothing.
+ * Instead, top the buffer up from the tick, on the tick thread that wakes
+ * up every tick anyway. The buffer holds many ticks' worth of audio. */
+static void local_tick_pump(void)
+{
+    snd_pcm_sframes_t avail;
+
+    if (pthread_mutex_trylock(&pcm_mtx) != 0)
+        return; /* a Rockbox thread is busy with it: next tick */
+
+    /* Stopped or paused: nothing to feed (no periods elapse then either) */
+    if (stream_active && handle && local_output_active())
+    {
+        /* One cheap query when there is no room for a period yet, which is
+         * most ticks. Errors (xrun...) and the rest take the full path. */
+        avail = snd_pcm_avail_update(handle);
+        if (avail < 0 || avail >= period_size)
+            local_pump_locked(handle);
+    }
+
+    pthread_mutex_unlock(&pcm_mtx);
+}
+#endif /* PCM_ALSA_TICK_PUMP */
 
 /* Fill the local buffer, with silence or with real data. */
 static void local_prime_locked(bool silent)
@@ -841,6 +872,16 @@ static void open_hwdev(const char *device, snd_pcm_stream_t mode)
 
     pthread_once(&pcm_mtx_once, pcm_mtx_init);
 
+#ifdef PCM_ALSA_TICK_PUMP
+    {
+        static bool tick_pump_added = false;
+        if (!tick_pump_added)
+        {
+            tick_add_task(local_tick_pump);
+            tick_pump_added = true;
+        }
+    }
+#else
     /* assign alternative stack for the signal handlers (this thread only) */
     if (!signal_stack_installed)
     {
@@ -873,6 +914,7 @@ static void open_hwdev(const char *device, snd_pcm_stream_t mode)
     {
         panicf("Unable to install alternative signal stack: %s", strerror(err));
     }
+#endif /* PCM_ALSA_TICK_PUMP */
 
 #ifdef HAVE_RECORDING
     current_alsa_mode = mode;
