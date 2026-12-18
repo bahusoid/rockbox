@@ -147,7 +147,14 @@ void interrupt(void)
 }
 
 /*
- * setup a hrtimer to send a signal to our process every tick
+ * Run the tick tasks every tick and wake the scheduler up, from a thread of
+ * its own.
+ *
+ * This used to be a SIGEV_THREAD POSIX timer, but glibc starts a brand new
+ * thread for every expiry of those: a clone(), an exit() and an 8 MB stack
+ * to recycle a hundred times a second, which costs a measurable amount of
+ * CPU (and battery) on small hosted targets. One thread sleeping until the
+ * next tick does the same job.
  *
  * WARNING for Android: JNI calls are not permitted from tick tasks, as the
  * underlying thread is not attached to the Java VM
@@ -156,24 +163,60 @@ void interrupt(void)
  * keep this leightweight
  */
 
+static long tick_interval_ns;
+
+static void *tick_thread(void *arg)
+{
+    struct timespec next, now;
+    sigset_t all;
+    (void)arg;
+
+    /* Asynchronous signals (the ALSA SIGIO...) belong to the main thread */
+    sigfillset(&all);
+    pthread_sigmask(SIG_BLOCK, &all, NULL);
+
+    clock_gettime(CLOCK_MONOTONIC, &next);
+    for (;;)
+    {
+        next.tv_nsec += tick_interval_ns;
+        while (next.tv_nsec >= 1000000000L)
+        {
+            next.tv_nsec -= 1000000000L;
+            next.tv_sec++;
+        }
+
+        while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL)
+               == EINTR);
+
+        /* Like a timer's overrun: when late by more than a tick, drop the
+         * missed ones instead of running them back to back */
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        if ((now.tv_sec - next.tv_sec) * 1000000000LL +
+            (now.tv_nsec - next.tv_nsec) > tick_interval_ns)
+            next = now;
+
+        timer_signal((union sigval){ .sival_ptr = NULL });
+    }
+
+    return NULL;
+}
+
 void tick_start(unsigned int interval_in_ms)
 {
-    int ret = 0;
-    timer_t timerid;
-    struct itimerspec ts;
-    sigevent_t sigev;
+    int ret;
+    pthread_t thread;
+    pthread_attr_t attr;
 
-    /* initializing in the declaration causes some weird warnings */
-    memset(&sigev, 0, sizeof(sigevent_t));
-    sigev.sigev_notify = SIGEV_THREAD,
-    sigev.sigev_notify_function = timer_signal;
+    tick_interval_ns = interval_in_ms * 1000L * 1000L;
 
-    ts.it_value.tv_sec = ts.it_interval.tv_sec = 0;
-    ts.it_value.tv_nsec = ts.it_interval.tv_nsec = interval_in_ms*1000*1000;
-
-    /* add the timer */
-    ret |= timer_create(CLOCK_REALTIME, &sigev, &timerid);
-    ret |= timer_settime(timerid, 0, &ts, NULL);
+    pthread_attr_init(&attr);
+    /* Tick tasks are small; don't reserve the default 8 MB of stack */
+    pthread_attr_setstacksize(&attr, 256 * 1024);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    ret = pthread_create(&thread, &attr, tick_thread, NULL);
+    pthread_attr_destroy(&attr);
+    if (ret != 0)
+        errno = ret;
 
     /* Grab the mutex already now and leave it to this thread. We don't
      * care about race conditions when signaling the condition (because
