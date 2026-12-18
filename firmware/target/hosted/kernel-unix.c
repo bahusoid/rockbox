@@ -39,6 +39,7 @@
 #include "audio.h"
 #include "panic.h"
 #include "timer.h"
+#include "../../kernel/thread-internal.h"
 
 /* Forward-declaration */
 void interrupt(void);
@@ -46,12 +47,29 @@ void interrupt(void);
 static pthread_cond_t wfi_cond = PTHREAD_COND_INITIALIZER;
 static pthread_mutex_t wfi_mtx = PTHREAD_MUTEX_INITIALIZER;
 /*
+ * The scheduler only has work after a tick when a timeout fell due or a
+ * thread was made ready (by a tick task, or by another OS thread). Most
+ * ticks neither happens, and waking the main thread up only to go back to
+ * sleep costs two context switches. The reads race with the main thread,
+ * but harmlessly: a wakeup missed now is sent on the next tick, just like
+ * a signal lost to the unlocked condition variable always was. */
+static inline bool scheduler_has_work(void)
+{
+    struct core_entry *corep = __core_id_entry(0);
+
+    return !TIME_BEFORE(current_tick,
+                        *(volatile long *)&corep->next_tmo_check) ||
+           *(struct __rtr_queue_node * volatile *)&corep->rtr.head != NULL;
+}
+
+/*
  * call tick tasks and wake the scheduler up */
 void timer_signal(union sigval arg)
 {
     (void)arg;
     call_tick_tasks();
-    interrupt();
+    if (scheduler_has_work())
+        interrupt();
 }
 
 #ifdef HOSTED_THREAD_CHECK
