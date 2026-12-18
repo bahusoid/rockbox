@@ -3,6 +3,9 @@
 
 #if !defined(BOOTLOADER) && !defined(SIMULATOR)
 #define HAVE_HOSTED_NETLINK_MONITOR
+/* The X1600 audio driver signals a period every 5 ms whatever the period
+ * size: feed ALSA from the tick instead of from 200 SIGIOs a second */
+#define PCM_ALSA_TICK_PUMP
 #endif
 /* USB */
 #define HAVE_USB_ADB
