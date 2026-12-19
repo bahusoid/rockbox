@@ -64,6 +64,8 @@
 #define HAVE_BT_RECEIVER
 /* Track info to Bluetooth headsets and cars (AVRCP) */
 #define HAVE_BT_AVRCP_METADATA
+/* Through the stock sys_server's player instead of our own */
+/* #define HAVE_BT_AVRCP_SYS_SERVER */
 
 /* We don't have hardware controls */
 #define HAVE_SW_TONE_CONTROLS
