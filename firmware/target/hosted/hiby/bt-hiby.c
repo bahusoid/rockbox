@@ -56,6 +56,7 @@
 #include "pcm.h"
 #include "pcm-alsa.h"
 #include "pcm-alsa-hiby.h"
+#include "bt-bus-hiby.h"
 #include "bt-hiby.h"
 #ifdef HAVE_BT_RECEIVER
 #include "bt-rx-hiby.h"
@@ -79,6 +80,8 @@ static int cmd_result;                          /* st_mtx */
 static int wake_pipe[2] = { -1, -1 };
 static volatile int output_lost = 0;            /* atomic */
 static volatile long pending_event = 0;         /* atomic */
+static volatile int vol_want;
+static volatile int vol_changed;                /* atomic */
 static bool started = false;
 
 /* ---- manager thread private ---- */
@@ -965,6 +968,44 @@ static int poll_timeout(void)
     return next <= now ? 0 : (int)MIN(next - now, 60000);
 }
 
+/* ---- volume ---- */
+
+/* Sent to bluealsa's PCM, as sys_server's BT:ABSVOL did: with
+ * --a2dp-volume it passes it on to the sink (BlueZ's transport Volume,
+ * AVRCP absolute volume) instead of scaling the audio itself. */
+static void volume_work(void)
+{
+    static int sent = -1;
+    static char sent_mac[HIBY_BT_MAC_LEN];
+    char mac[HIBY_BT_MAC_LEN];
+    char path[96];
+    uint8_t buf[128];
+    struct dbus_w w;
+    int vol;
+
+    if (!vol_changed || !__sync_lock_test_and_set(&vol_changed, 0))
+        return;
+
+    vol = vol_want;
+    if (!route_connected(mac) || (vol == sent && mac_eq(mac, sent_mac)))
+        return;
+
+    sink_pcm_path(mac, path, sizeof(path));
+    dbus_w_init(&w, buf, sizeof(buf));
+    dbus_w_str(&w, "org.bluealsa.PCM1");
+    dbus_w_str(&w, "Volume");
+    dbus_w_sig(&w, "q");
+    dbus_w_u16(&w, vol << 8 | vol);     /* left, right; no mute bits */
+
+    if (dbus_send(&hiby_bt_bus, DBUS_METHOD_CALL, DBUS_NO_REPLY_EXPECTED,
+                  "org.bluealsa", path, "org.freedesktop.DBus.Properties",
+                  "Set", NULL, 0, "ssv", &w))
+    {
+        sent = vol;
+        snprintf(sent_mac, sizeof(sent_mac), "%s", mac);
+    }
+}
+
 static void *bt_thread(void *arg)
 {
     sigset_t set;
@@ -1041,6 +1082,7 @@ static void *bt_thread(void *arg)
             reconcile();
         }
 
+        volume_work();
 #ifdef HAVE_BT_AVRCP_METADATA
         hiby_bt_avrcp_work(route_connected(NULL));
 #endif
@@ -1071,6 +1113,7 @@ void hiby_bt_init(void)
 #ifdef HAVE_BT_AVRCP_METADATA
     hiby_bt_avrcp_init();
 #endif
+    hiby_bt_bus_init();
 
     pthread_attr_init(&attr);
     pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
@@ -1083,6 +1126,13 @@ void hiby_bt_get_route(struct hiby_bt_route *r)
     pthread_mutex_lock(&st_mtx);
     *r = route;
     pthread_mutex_unlock(&st_mtx);
+}
+
+void hiby_bt_set_volume(int volume)
+{
+    vol_want = volume;
+    __sync_lock_test_and_set(&vol_changed, 1);
+    hiby_bt_wake();
 }
 
 long hiby_bt_take_event(void)

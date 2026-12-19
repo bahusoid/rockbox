@@ -227,9 +227,6 @@ static void track_changed(unsigned short id, void *data)
 void hiby_bt_avrcp_init(void)
 {
     add_event(PLAYBACK_EVENT_TRACK_CHANGE, track_changed);
-#ifndef HAVE_BT_AVRCP_SYS_SERVER
-    bt_mpris_init();
-#endif
 }
 
 /* ---- any thread ---- */
