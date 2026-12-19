@@ -202,6 +202,15 @@ uint8_t dbus_r_byte(struct dbus_r *r)
     return v;
 }
 
+uint16_t dbus_r_u16(struct dbus_r *r)
+{
+    uint16_t v = 0;
+
+    if (r_align(r, 2))
+        r_take(r, &v, 2);
+    return v;
+}
+
 uint32_t dbus_r_u32(struct dbus_r *r)
 {
     uint32_t v = 0;
