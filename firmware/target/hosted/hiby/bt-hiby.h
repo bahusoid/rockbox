@@ -58,6 +58,17 @@ long hiby_bt_take_event(void);
 /* Absolute volume for the sink audio goes to, 0..127 (AVRCP's scale).
  * Any thread, never blocks: the manager sends it if it's a change. */
 void hiby_bt_set_volume(int volume);
+/* From the bus thread: bluealsa's PCM at pcm_path has this volume now.
+ * If it's the routed sink and not our own doing, the headset changed it. */
+void hiby_bt_sink_volume_changed(const char *pcm_path, int volume);
+/* On the UI thread: the volume (0..127) the headset set, false if none */
+bool hiby_bt_take_volume(int *volume);
+/* Rockbox follows the headset with this, as close as it gets: no need to
+ * send it */
+void hiby_bt_volume_followed(int volume);
+/* Rockbox's volume (SOUND_VOLUME units) as the sink's 0..127, the way
+ * it's sent (hibylinux_codec.c) */
+int hiby_bt_volume_step(int volume);
 
 /* From the PCM layer (any pthread): the Bluetooth output failed and
  * playback already moved to the local device. */

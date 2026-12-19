@@ -86,6 +86,7 @@ struct dbus_r
 
 uint8_t dbus_r_byte(struct dbus_r *r);
 bool dbus_r_bool(struct dbus_r *r);
+uint16_t dbus_r_u16(struct dbus_r *r);
 uint32_t dbus_r_u32(struct dbus_r *r);
 const char *dbus_r_str(struct dbus_r *r);   /* "" on error */
 const char *dbus_r_sig(struct dbus_r *r);

@@ -71,7 +71,7 @@ static int hwvolume_to_percent(int volume_cb)
     return pct;
 }
 
-static int hiby_volume_to_absvol_step(int volume_cb)
+int hiby_bt_volume_step(int volume_cb)
 {
     int pct = hwvolume_to_percent(volume_cb);
 
@@ -91,7 +91,7 @@ static int hiby_volume_to_absvol_step(int volume_cb)
  * change. */
 static void hiby_notify_bt_absvol(int volume_cb)
 {
-    hiby_bt_set_volume(hiby_volume_to_absvol_step(volume_cb));
+    hiby_bt_set_volume(hiby_bt_volume_step(volume_cb));
 }
 #else
 static void hiby_notify_bt_absvol(int volume_cb)

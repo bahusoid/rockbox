@@ -972,22 +972,40 @@ static int poll_timeout(void)
 
 /* Sent to bluealsa's PCM, as sys_server's BT:ABSVOL did: with
  * --a2dp-volume it passes it on to the sink (BlueZ's transport Volume,
- * AVRCP absolute volume) instead of scaling the audio itself. */
+ * AVRCP absolute volume) instead of scaling the audio itself.
+ *
+ * The other way, the headset changing its volume shows up as a change of
+ * that same PCM volume, as does each one we set ourselves, a moment
+ * later. What we sent in the last ECHO_MS is taken for our own. */
+#define ECHO_MS     2000
+
+static pthread_mutex_t vol_mtx = PTHREAD_MUTEX_INITIALIZER;
+static int vol_sent = -1;                       /* vol_mtx */
+static char vol_sent_mac[HIBY_BT_MAC_LEN];      /* vol_mtx */
+static struct { int vol; long long at; } vol_echo[8];   /* vol_mtx */
+static int vol_echo_next;                       /* vol_mtx */
+static volatile int vol_remote = -1;            /* atomic */
+
 static void volume_work(void)
 {
-    static int sent = -1;
-    static char sent_mac[HIBY_BT_MAC_LEN];
     char mac[HIBY_BT_MAC_LEN];
     char path[96];
     uint8_t buf[128];
     struct dbus_w w;
+    bool same;
     int vol;
 
     if (!vol_changed || !__sync_lock_test_and_set(&vol_changed, 0))
         return;
 
     vol = vol_want;
-    if (!route_connected(mac) || (vol == sent && mac_eq(mac, sent_mac)))
+    if (!route_connected(mac))
+        return;
+
+    pthread_mutex_lock(&vol_mtx);
+    same = vol == vol_sent && mac_eq(mac, vol_sent_mac);
+    pthread_mutex_unlock(&vol_mtx);
+    if (same)
         return;
 
     sink_pcm_path(mac, path, sizeof(path));
@@ -1001,9 +1019,54 @@ static void volume_work(void)
                   "org.bluealsa", path, "org.freedesktop.DBus.Properties",
                   "Set", NULL, 0, "ssv", &w))
     {
-        sent = vol;
-        snprintf(sent_mac, sizeof(sent_mac), "%s", mac);
+        pthread_mutex_lock(&vol_mtx);
+        vol_sent = vol;
+        snprintf(vol_sent_mac, sizeof(vol_sent_mac), "%s", mac);
+        vol_echo[vol_echo_next].vol = vol;
+        vol_echo[vol_echo_next].at = now_ms();
+        vol_echo_next = (vol_echo_next + 1) % ARRAYLEN(vol_echo);
+        pthread_mutex_unlock(&vol_mtx);
     }
+}
+
+void hiby_bt_sink_volume_changed(const char *pcm_path, int vol)
+{
+    char mac[HIBY_BT_MAC_LEN], routed[HIBY_BT_MAC_LEN];
+    long long now = now_ms();
+
+    if (!sink_path_mac(pcm_path, mac) || !route_connected(routed) ||
+        !mac_eq(mac, routed))
+        return;
+
+    pthread_mutex_lock(&vol_mtx);
+    for (unsigned i = 0; i < ARRAYLEN(vol_echo); i++)
+    {
+        if (vol_echo[i].vol == vol && now - vol_echo[i].at < ECHO_MS)
+        {
+            vol_echo[i].at = 0;     /* ours, and only once */
+            pthread_mutex_unlock(&vol_mtx);
+            return;
+        }
+    }
+    /* That's where the sink is now: nothing to send back for it */
+    vol_sent = vol;
+    snprintf(vol_sent_mac, sizeof(vol_sent_mac), "%s", mac);
+    pthread_mutex_unlock(&vol_mtx);
+
+    vol_remote = vol;
+}
+
+void hiby_bt_volume_followed(int vol)
+{
+    pthread_mutex_lock(&vol_mtx);
+    vol_sent = vol;
+    pthread_mutex_unlock(&vol_mtx);
+}
+
+bool hiby_bt_take_volume(int *vol)
+{
+    *vol = __sync_lock_test_and_set(&vol_remote, -1);
+    return *vol >= 0;
 }
 
 static void *bt_thread(void *arg)

@@ -26,10 +26,12 @@
 
 #include <pthread.h>
 #include <signal.h>
+#include <string.h>
 #include <unistd.h>
 
 #include "debug.h"
 #include "bt-bus-hiby.h"
+#include "bt-hiby.h"
 #ifdef HAVE_BT_AVRCP_METADATA
 #include "bt-avrcp-hiby.h"
 #endif
@@ -43,8 +45,60 @@
 static uint8_t rbuf[64 * 1024];
 struct dbus_conn hiby_bt_bus = DBUS_CONN_INIT(rbuf);
 
+#define PROPS_IFACE "org.freedesktop.DBus.Properties"
+
+static void add_match(const char *rule)
+{
+    uint8_t buf[256];
+    struct dbus_w w;
+
+    dbus_w_init(&w, buf, sizeof(buf));
+    dbus_w_str(&w, rule);
+    dbus_send(&hiby_bt_bus, DBUS_METHOD_CALL, DBUS_NO_REPLY_EXPECTED,
+              "org.freedesktop.DBus", "/org/freedesktop/DBus",
+              "org.freedesktop.DBus", "AddMatch", NULL, 0, "s", &w);
+}
+
+/* bluealsa's PCM changed: the sink's volume when the headset changed it
+ * (or as the echo of ours). Nothing else of a PCM changes while playing. */
+static bool pcm_changed(const struct dbus_msg *m)
+{
+    struct dbus_r r = m->body;
+    size_t end;
+
+    if (m->type != DBUS_SIGNAL || strcmp(m->iface, PROPS_IFACE) ||
+        strcmp(m->member, "PropertiesChanged") ||
+        strncmp(m->path, "/org/bluealsa/", 14))
+        return false;
+
+    if (strcmp(dbus_r_str(&r), "org.bluealsa.PCM1"))
+        return true;
+
+    end = dbus_r_array(&r, "{sv}");
+    while (r.pos < end)
+    {
+        const char *name, *sig;
+
+        dbus_r_struct(&r);
+        name = dbus_r_str(&r);
+        sig = dbus_r_variant(&r);
+        if (!strcmp(name, "Volume") && !strcmp(sig, "q"))
+        {
+            /* Left in the high byte, its top bit is mute */
+            uint16_t v = dbus_r_u16(&r);
+            if (!r.err)
+                hiby_bt_sink_volume_changed(m->path, (v >> 8) & 0x7f);
+            break;
+        }
+        dbus_r_skip(&r, &sig);
+    }
+    return true;
+}
+
 static void handle(const struct dbus_msg *m)
 {
+    if (pcm_changed(m))
+        return;
 #ifdef HAVE_MPRIS
     if (bt_mpris_handle(m))
         return;
@@ -73,6 +127,9 @@ static void *bus_thread(void *arg)
             struct dbus_msg m;
 
             backoff = 1;
+            add_match("type='signal',sender='org.bluealsa',interface='"
+                      PROPS_IFACE "',member='PropertiesChanged',"
+                      "arg0='org.bluealsa.PCM1'");
 #ifdef HAVE_MPRIS
             bt_mpris_connected();
 #endif
