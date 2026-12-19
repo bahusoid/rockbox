@@ -985,6 +985,7 @@ static char vol_sent_mac[HIBY_BT_MAC_LEN];      /* vol_mtx */
 static struct { int vol; long long at; } vol_echo[8];   /* vol_mtx */
 static int vol_echo_next;                       /* vol_mtx */
 static volatile int vol_remote = -1;            /* atomic */
+static volatile int vol_remote_post;            /* atomic */
 
 static void volume_work(void)
 {
@@ -1054,6 +1055,7 @@ void hiby_bt_sink_volume_changed(const char *pcm_path, int vol)
     pthread_mutex_unlock(&vol_mtx);
 
     vol_remote = vol;
+    __sync_lock_test_and_set(&vol_remote_post, 1);
 }
 
 void hiby_bt_volume_followed(int vol)
@@ -1202,6 +1204,8 @@ long hiby_bt_take_event(void)
 {
     if (pending_event)
         return __sync_lock_test_and_set(&pending_event, 0);
+    if (vol_remote_post && __sync_lock_test_and_set(&vol_remote_post, 0))
+        return SYS_BT_VOLUME;
 #ifdef HAVE_BT_AVRCP_METADATA
     if (hiby_bt_avrcp_take_post())
         return SYS_BT_PLAYER_SETTINGS;

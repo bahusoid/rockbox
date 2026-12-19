@@ -27,6 +27,8 @@
 
 
 #include <ctype.h>
+#include <limits.h>
+#include <stdlib.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <unistd.h>
@@ -37,6 +39,7 @@
 #include "button-devinput.h"
 #include "menu.h"
 #include "misc.h"
+#include "sound.h"
 #include "splash.h"
 #include "gui/list.h"
 #include "yesno.h"
@@ -604,6 +607,39 @@ void bt_bluealsa_change_volume(int l, int r, const char* mac)
 
     snprintf(cmd, sizeof(cmd), "bluealsa-cli volume '%s' %d %d >/dev/null 2>&1", pcm_path, l, r);
     system(cmd);
+}
+
+/* The headset's volume steps (0..127) are coarser or finer than ours
+ * depending on where on the scale: take our volume that gives the step
+ * closest to it, the way ours is sent. Not sent back if not the same:
+ * the headset keeps what it chose. */
+void bt_apply_volume(void)
+{
+    const int min = sound_min(SOUND_VOLUME);
+    const int max = MIN(sound_max(SOUND_VOLUME), global_settings.volume_limit);
+    const int step = sound_steps(SOUND_VOLUME);
+    int want, best = global_status.volume, best_diff = INT_MAX;
+
+    if (!hiby_bt_take_volume(&want) ||
+        hiby_bt_volume_step(global_status.volume) == want)
+        return;
+
+    for (int v = min; v <= max; v += step)
+    {
+        int diff = abs(hiby_bt_volume_step(v) - want);
+        if (diff < best_diff)
+        {
+            best_diff = diff;
+            best = v;
+        }
+    }
+
+    if (best != global_status.volume)
+    {
+        hiby_bt_volume_followed(hiby_bt_volume_step(best));
+        global_status.volume = best;
+        setvol();
+    }
 }
 
 #ifdef HAVE_BT_AVRCP_METADATA

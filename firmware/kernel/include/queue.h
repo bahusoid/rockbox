@@ -71,6 +71,8 @@
 #define SYS_BT_UNPLUGGED          MAKE_SYS_EVENT(SYS_EVENT_CLS_PLUG, 9)
 /* A Bluetooth remote asked for another repeat or shuffle mode */
 #define SYS_BT_PLAYER_SETTINGS    MAKE_SYS_EVENT(SYS_EVENT_CLS_MISC, 0x40)
+/* A Bluetooth headset changed its own volume */
+#define SYS_BT_VOLUME             MAKE_SYS_EVENT(SYS_EVENT_CLS_MISC, 0x41)
 #define SYS_CAR_ADAPTER_RESUME    MAKE_SYS_EVENT(SYS_EVENT_CLS_MISC, 0)
 #define SYS_CALL_INCOMING         MAKE_SYS_EVENT(SYS_EVENT_CLS_MISC, 3)
 #define SYS_CALL_HUNG_UP          MAKE_SYS_EVENT(SYS_EVENT_CLS_MISC, 4)
