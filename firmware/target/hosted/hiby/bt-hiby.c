@@ -1087,9 +1087,13 @@ void hiby_bt_get_route(struct hiby_bt_route *r)
 
 long hiby_bt_take_event(void)
 {
-    if (!pending_event)
-        return 0;
-    return __sync_lock_test_and_set(&pending_event, 0);
+    if (pending_event)
+        return __sync_lock_test_and_set(&pending_event, 0);
+#ifdef HAVE_BT_AVRCP_METADATA
+    if (hiby_bt_avrcp_take_post())
+        return SYS_BT_PLAYER_SETTINGS;
+#endif
+    return 0;
 }
 
 void hiby_bt_notify_output_lost(void)

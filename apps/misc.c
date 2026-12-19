@@ -108,6 +108,10 @@
 #include "piezo.h"
 #endif
 
+#if defined(HAVE_BT_AVRCP_METADATA) && !defined(SIMULATOR)
+#include "hiby_bluetooth.h"
+#endif
+
 /* units used with output_dyn_value */
 const unsigned char * const byte_units[] =
 {
@@ -771,6 +775,12 @@ long default_event_handler_ex(long event, void (*callback)(void *), void *parame
         if ((audio_status() & (AUDIO_STATUS_PLAY | AUDIO_STATUS_PAUSE)) == AUDIO_STATUS_PLAY)
             audio_pause();
         return SYS_BT_UNPLUGGED;
+
+#ifdef HAVE_BT_AVRCP_METADATA
+    case SYS_BT_PLAYER_SETTINGS:
+        bt_apply_player_settings();
+        return SYS_BT_PLAYER_SETTINGS;
+#endif
 #endif
 #ifdef HAVE_HEADPHONE_DETECTION
         case SYS_PHONE_PLUGGED:
