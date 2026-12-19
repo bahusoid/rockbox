@@ -32,7 +32,9 @@
 #include "sysfs.h"
 #include "alsa-controls.h"
 #include "pcm-alsa-hiby.h"
-#include "sys-server-hiby.h"
+#if defined(HAVE_HIBY_BLUETOOTH) && !defined(SIMULATOR)
+#include "bt-hiby.h"
+#endif
 #include "sound.h"
 #include "settings.h"
 
@@ -52,9 +54,8 @@ static long int vol_r_hw = 255;
 static long int last_ps = -1;
 
 static int muted = -1;
-static int bt_absvol_last_step = -1;
-static char bt_absvol_last_mac[18];
 
+#if defined(HAVE_HIBY_BLUETOOTH) && !defined(SIMULATOR)
 static int hwvolume_to_percent(int volume_cb)
 {
     int min_vol = sound_min(SOUND_VOLUME);
@@ -85,40 +86,19 @@ static int hiby_volume_to_absvol_step(int volume_cb)
     return step;
 }
 
+/* The headset's own volume (AVRCP absolute volume) follows ours. The
+ * Bluetooth manager sends it, to whatever sink is connected, if it's a
+ * change. */
 static void hiby_notify_bt_absvol(int volume_cb)
 {
-    const char *mac_u = hiby_pcm_get_bt_mac();
-    char cmd[96];
-    char reply[128];
-    int step;
-
-    if (!mac_u || !mac_u[0])
-    {
-        bt_absvol_last_step = -1;
-        bt_absvol_last_mac[0] = '\0';
-        return;
-    }
-
-    step = hiby_volume_to_absvol_step(volume_cb);
-    if (step == bt_absvol_last_step && !strcmp(mac_u, bt_absvol_last_mac))
-        return;
-
-    snprintf(cmd, sizeof(cmd), "BT:ABSVOL:%s %d", mac_u, step);
-    if (hiby_sys_server_command(cmd, reply, sizeof(reply)) < 0)
-    {
-        logf("bt absvol send fail: %s", cmd);
-        return;
-    }
-
-    if (!strstr(reply, "OK"))
-    {
-        logf("bt absvol not-ok: %s", reply);
-        return;
-    }
-
-    bt_absvol_last_step = step;
-    snprintf(bt_absvol_last_mac, sizeof(bt_absvol_last_mac), "%s", mac_u);
+    hiby_bt_set_volume(hiby_volume_to_absvol_step(volume_cb));
 }
+#else
+static void hiby_notify_bt_absvol(int volume_cb)
+{
+    (void)volume_cb;
+}
+#endif
 
 void audiohw_mute(int mute)
 {

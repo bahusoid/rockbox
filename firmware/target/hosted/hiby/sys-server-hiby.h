@@ -23,13 +23,15 @@
 /* Client for the stock HiBy daemon /usr/bin/sys_server, which keeps
  * running under Rockbox. It takes one text command per connection on the
  * stream socket /var/run/sys_server and answers with a short reply, "OK"
- * or "<CMD>:OK" / "FAIL". Commands used by Rockbox:
- *   BT:ABSVOL:<mac> <0..127>                     volume of the A2DP sink
+ * or "<CMD>:OK" / "FAIL". Only built with HAVE_BT_AVRCP_SYS_SERVER, which
+ * uses:
  *   BT:METADATA:<title>\t<artist>\t<album>\t<genre>\t<length_ms>
  *   BT:PLAYER_STATUS:playing|paused|stopped
  *   BT:POSITION:<ms>
- * The last three feed the MPRIS player sys_server registers with BlueZ
- * (/org/bluez/hiby/player), which answers AVRCP for us.
+ * to feed the MPRIS player sys_server registers with BlueZ
+ * (/org/bluez/hiby/player), which then answers AVRCP for us. Also known:
+ *   BT:ABSVOL:<mac> <0..127>   sets bluealsa's PCM1 Volume of the sink,
+ *                              which Rockbox now does itself (bt-hiby.c)
  *
  * Sends the command and waits up to 300 ms for the reply (reply may be
  * NULL). Returns 0 once the reply arrived, -1 on failure. Blocks the

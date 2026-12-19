@@ -45,22 +45,19 @@
  *   is powered, so ours goes in before: when the adapter appears
  *   (InterfacesAdded), which is before Rockbox powers it.
  *
- * The thread here only waits on the bus socket: for BlueZ coming and going
- * and for the rare Set from a remote. Nothing wakes it otherwise. The
- * signals are sent from the Bluetooth manager thread (bt-avrcp-hiby.c). */
+ * The bus thread (bt-bus-hiby.c) brings us BlueZ coming and going and the
+ * rare Set from a remote. Nothing wakes it otherwise. The signals are sent
+ * from the Bluetooth manager thread (bt-avrcp-hiby.c). */
 
 #include "config.h"
 
-#include <pthread.h>
-#include <signal.h>
 #include <string.h>
-#include <unistd.h>
 
 #include "debug.h"
 #include "audio.h"
 #include "settings.h"
 #include "bt-avrcp-hiby.h"
-#include "dbus-hiby.h"
+#include "bt-bus-hiby.h"
 
 #define PLAYER_PATH     "/org/rockbox/player"
 #define PLAYER_IFACE    "org.mpris.MediaPlayer2.Player"
@@ -72,13 +69,7 @@
 #define BUS             "org.freedesktop.DBus"
 
 #define ERR_UNKNOWN_METHOD  "org.freedesktop.DBus.Error.UnknownMethod"
-#define ERR_UNKNOWN_OBJECT  "org.freedesktop.DBus.Error.UnknownObject"
 #define ERR_INVALID_ARGS    "org.freedesktop.DBus.Error.InvalidArgs"
-
-/* Biggest message taken in: a powered adapter's InterfacesAdded is some
- * 3 KB. Untouched pages of it cost nothing. */
-static uint8_t rbuf[64 * 1024];
-static struct dbus_conn conn = DBUS_CONN_INIT(rbuf);
 
 static volatile int registered;     /* BlueZ has our player */
 static uint32_t register_serial;    /* bus thread */
@@ -253,7 +244,7 @@ bool bt_mpris_send(int what, const struct bt_avrcp_track *t,
     dbus_w_array_begin(&w, "s", &none);
     dbus_w_array_end(&w, &none);
 
-    return dbus_send(&conn, DBUS_SIGNAL, 0, NULL, PLAYER_PATH, PROPS_IFACE,
+    return dbus_send(&hiby_bt_bus, DBUS_SIGNAL, 0, NULL, PLAYER_PATH, PROPS_IFACE,
                      "PropertiesChanged", NULL, 0, "sa{sv}as", &w) != 0;
 }
 
@@ -285,7 +276,7 @@ static void try_register(void)
     w_prop(&w, "CanControl", &t, &s);
     dbus_w_array_end(&w, &a);
 
-    register_serial = dbus_send(&conn, DBUS_METHOD_CALL, 0, BLUEZ,
+    register_serial = dbus_send(&hiby_bt_bus, DBUS_METHOD_CALL, 0, BLUEZ,
                                 ADAPTER_PATH, MEDIA_IFACE, "RegisterPlayer",
                                 NULL, 0, "oa{sv}", &w);
 }
@@ -296,7 +287,7 @@ static void add_match(const char *rule)
 
     dbus_w_init(&w, wbuf, sizeof(wbuf));
     dbus_w_str(&w, rule);
-    dbus_send(&conn, DBUS_METHOD_CALL, DBUS_NO_REPLY_EXPECTED, BUS,
+    dbus_send(&hiby_bt_bus, DBUS_METHOD_CALL, DBUS_NO_REPLY_EXPECTED, BUS,
               "/org/freedesktop/DBus", BUS, "AddMatch", NULL, 0, "s", &w);
 }
 
@@ -329,9 +320,9 @@ static void handle_set(const struct dbus_msg *m)
     }
 
     if (ok)
-        dbus_reply(&conn, m, NULL, NULL);
+        dbus_reply(&hiby_bt_bus, m, NULL, NULL);
     else
-        dbus_reply_error(&conn, m, ERR_INVALID_ARGS);
+        dbus_reply_error(&hiby_bt_bus, m, ERR_INVALID_ARGS);
 }
 
 static void handle_call(const struct dbus_msg *m)
@@ -340,12 +331,6 @@ static void handle_call(const struct dbus_msg *m)
     struct bt_avrcp_state s;
     struct dbus_w w;
     bool have;
-
-    if (strcmp(m->path, PLAYER_PATH))
-    {
-        dbus_reply_error(&conn, m, ERR_UNKNOWN_OBJECT);
-        return;
-    }
 
     if (!strcmp(m->iface, PROPS_IFACE) && !strcmp(m->member, "Set"))
     {
@@ -356,14 +341,14 @@ static void handle_call(const struct dbus_msg *m)
     if (!strcmp(m->iface, "org.freedesktop.DBus.Peer") &&
         !strcmp(m->member, "Ping"))
     {
-        dbus_reply(&conn, m, NULL, NULL);
+        dbus_reply(&hiby_bt_bus, m, NULL, NULL);
         return;
     }
 
     if (strcmp(m->iface, PROPS_IFACE) ||
         (strcmp(m->member, "Get") && strcmp(m->member, "GetAll")))
     {
-        dbus_reply_error(&conn, m, ERR_UNKNOWN_METHOD);
+        dbus_reply_error(&hiby_bt_bus, m, ERR_UNKNOWN_METHOD);
         return;
     }
 
@@ -384,7 +369,7 @@ static void handle_call(const struct dbus_msg *m)
             dbus_w_array_begin(&w, "{sv}", &a);
             dbus_w_array_end(&w, &a);
         }
-        dbus_reply(&conn, m, "a{sv}", &w);
+        dbus_reply(&hiby_bt_bus, m, "a{sv}", &w);
     }
     else
     {
@@ -394,9 +379,9 @@ static void handle_call(const struct dbus_msg *m)
 
         if (!strcmp(iface, PLAYER_IFACE) &&
             w_value(&w, name, have ? &t : NULL, &s))
-            dbus_reply(&conn, m, "v", &w);
+            dbus_reply(&hiby_bt_bus, m, "v", &w);
         else
-            dbus_reply_error(&conn, m, ERR_INVALID_ARGS);
+            dbus_reply_error(&hiby_bt_bus, m, ERR_INVALID_ARGS);
     }
 }
 
@@ -456,11 +441,13 @@ static void handle_signal(const struct dbus_msg *m)
     }
 }
 
-static void handle(const struct dbus_msg *m)
+bool bt_mpris_handle(const struct dbus_msg *m)
 {
     switch (m->type)
     {
     case DBUS_METHOD_CALL:
+        if (strcmp(m->path, PLAYER_PATH))
+            return false;
         handle_call(m);
         break;
 
@@ -480,64 +467,27 @@ static void handle(const struct dbus_msg *m)
         }
         break;
     }
+    return true;
 }
 
-static void *bus_thread(void *arg)
+/* Just connected to the bus */
+void bt_mpris_connected(void)
 {
-    sigset_t set;
-    int backoff = 1;
-
-    (void)arg;
-
-    /* SIGIO is for the local PCM device's handler on the main thread */
-    sigemptyset(&set);
-    sigaddset(&set, SIGIO);
-    pthread_sigmask(SIG_BLOCK, &set, NULL);
-
-    for (;;)
-    {
-        if (dbus_connect(&conn) == 0)
-        {
-            struct dbus_msg m;
-
-            backoff = 1;
-            /* Only what we act on, so the thread sleeps otherwise */
-            add_match("type='signal',sender='" BUS "',interface='" BUS "',"
-                      "member='NameOwnerChanged',arg0='" BLUEZ "'");
-            add_match("type='signal',sender='" BLUEZ "',interface='"
-                      OM_IFACE "',member='InterfacesAdded',"
-                      "arg0path='" ADAPTER_PATH "'");
-            add_match("type='signal',sender='" BLUEZ "',interface='"
-                      OM_IFACE "',member='InterfacesRemoved',"
-                      "arg0path='" ADAPTER_PATH "'");
-            /* Fails if there's no adapter yet; InterfacesAdded then */
-            try_register();
-
-            while (dbus_receive(&conn))
-                while (dbus_next(&conn, &m))
-                    handle(&m);
-
-            registered = 0;
-            register_serial = 0;
-            dbus_close(&conn);
-            DEBUGF("bt-mpris: lost the bus\n");
-        }
-
-        sleep(backoff);
-        if (backoff < 30)
-            backoff *= 2;
-    }
-    return NULL;
+    /* Only what we act on, so the bus thread sleeps otherwise */
+    add_match("type='signal',sender='" BUS "',interface='" BUS "',"
+              "member='NameOwnerChanged',arg0='" BLUEZ "'");
+    add_match("type='signal',sender='" BLUEZ "',interface='"
+              OM_IFACE "',member='InterfacesAdded',"
+              "arg0path='" ADAPTER_PATH "'");
+    add_match("type='signal',sender='" BLUEZ "',interface='"
+              OM_IFACE "',member='InterfacesRemoved',"
+              "arg0path='" ADAPTER_PATH "'");
+    /* Fails if there's no adapter yet; InterfacesAdded then */
+    try_register();
 }
 
-void bt_mpris_init(void)
+void bt_mpris_disconnected(void)
 {
-    pthread_attr_t attr;
-    pthread_t thread;
-
-    pthread_attr_init(&attr);
-    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-    pthread_attr_setstacksize(&attr, 64 * 1024);
-    pthread_create(&thread, &attr, bus_thread, NULL);
-    pthread_attr_destroy(&attr);
+    registered = 0;
+    register_serial = 0;
 }

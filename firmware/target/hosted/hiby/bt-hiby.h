@@ -55,6 +55,10 @@ void hiby_bt_get_route(struct hiby_bt_route *route);
  * SYS_BT_PLAYER_SETTINGS) to post, or 0. */
 long hiby_bt_take_event(void);
 
+/* Absolute volume for the sink audio goes to, 0..127 (AVRCP's scale).
+ * Any thread, never blocks: the manager sends it if it's a change. */
+void hiby_bt_set_volume(int volume);
+
 /* From the PCM layer (any pthread): the Bluetooth output failed and
  * playback already moved to the local device. */
 void hiby_bt_notify_output_lost(void);

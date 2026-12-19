@@ -71,8 +71,12 @@ bool bt_avrcp_snapshot(struct bt_avrcp_track *track,
 void bt_avrcp_request(int repeat, int shuffle);
 
 #ifndef HAVE_BT_AVRCP_SYS_SERVER
-/* bt-mpris-hiby.c */
-void bt_mpris_init(void);
+struct dbus_msg;
+/* bt-mpris-hiby.c. From the bus thread (bt-bus-hiby.c): it's connected,
+ * a message came (false: not for us), it's gone. */
+void bt_mpris_connected(void);
+bool bt_mpris_handle(const struct dbus_msg *m);
+void bt_mpris_disconnected(void);
 /* Manager thread. track is NULL if there's none. False if it couldn't be
  * sent (nothing to send while BlueZ doesn't have our player is fine). */
 bool bt_mpris_send(int what, const struct bt_avrcp_track *track,

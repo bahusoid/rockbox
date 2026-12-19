@@ -153,19 +153,21 @@ target/hosted/pcm-alsa.c
 target/hosted/alsa-controls.c
 #if (defined(HIBY_LINUX) && !defined(SIMULATOR))
 target/hosted/hiby/pcm-alsa-hiby.c
-target/hosted/hiby/sys-server-hiby.c
 #endif
 #if defined(HAVE_HIBY_BLUETOOTH) && !defined(SIMULATOR)
 target/hosted/hiby/bt-hiby.c
+target/hosted/hiby/bt-bus-hiby.c
+target/hosted/hiby/dbus-hiby.c
 #ifdef HAVE_BT_RECEIVER
 target/hosted/hiby/bt-rx-hiby.c
 target/hosted/hiby/bt-rx-aptx-blob.S
 #endif
 #ifdef HAVE_BT_AVRCP_METADATA
 target/hosted/hiby/bt-avrcp-hiby.c
-#ifndef HAVE_BT_AVRCP_SYS_SERVER
+#ifdef HAVE_BT_AVRCP_SYS_SERVER
+target/hosted/hiby/sys-server-hiby.c
+#else
 target/hosted/hiby/bt-mpris-hiby.c
-target/hosted/hiby/dbus-hiby.c
 #endif
 #endif
 #endif

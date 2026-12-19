@@ -60,6 +60,7 @@ struct dbus_w_array
 void dbus_w_init(struct dbus_w *w, void *buf, size_t cap);
 void dbus_w_byte(struct dbus_w *w, uint8_t v);
 void dbus_w_bool(struct dbus_w *w, bool v);
+void dbus_w_u16(struct dbus_w *w, uint16_t v);
 void dbus_w_i32(struct dbus_w *w, int32_t v);
 void dbus_w_u32(struct dbus_w *w, uint32_t v);
 void dbus_w_i64(struct dbus_w *w, int64_t v);

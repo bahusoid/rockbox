@@ -85,6 +85,12 @@ void dbus_w_byte(struct dbus_w *w, uint8_t v)
     w_put(w, &v, 1);
 }
 
+void dbus_w_u16(struct dbus_w *w, uint16_t v)
+{
+    w_align(w, 2);
+    w_put(w, &v, 2);
+}
+
 void dbus_w_u32(struct dbus_w *w, uint32_t v)
 {
     w_align(w, 4);
