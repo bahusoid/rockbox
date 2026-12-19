@@ -108,7 +108,7 @@
 #include "piezo.h"
 #endif
 
-#if defined(HAVE_BT_AVRCP_METADATA) && !defined(SIMULATOR)
+#if defined(HAVE_HIBY_BLUETOOTH) && !defined(SIMULATOR)
 #include "hiby_bluetooth.h"
 #endif
 
@@ -775,6 +775,10 @@ long default_event_handler_ex(long event, void (*callback)(void *), void *parame
         if ((audio_status() & (AUDIO_STATUS_PLAY | AUDIO_STATUS_PAUSE)) == AUDIO_STATUS_PLAY)
             audio_pause();
         return SYS_BT_UNPLUGGED;
+
+    case SYS_BT_VOLUME:
+        bt_apply_volume();
+        return SYS_BT_VOLUME;
 
 #ifdef HAVE_BT_AVRCP_METADATA
     case SYS_BT_PLAYER_SETTINGS:

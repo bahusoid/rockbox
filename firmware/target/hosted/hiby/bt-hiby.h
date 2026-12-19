@@ -52,14 +52,15 @@ void hiby_bt_init(void);
 void hiby_bt_get_route(struct hiby_bt_route *route);
 
 /* For the button tick: SYS_BT_PLUGGED / SYS_BT_UNPLUGGED (or
- * SYS_BT_PLAYER_SETTINGS) to post, or 0. */
+ * SYS_BT_VOLUME, SYS_BT_PLAYER_SETTINGS) to post, or 0. */
 long hiby_bt_take_event(void);
 
 /* Absolute volume for the sink audio goes to, 0..127 (AVRCP's scale).
  * Any thread, never blocks: the manager sends it if it's a change. */
 void hiby_bt_set_volume(int volume);
 /* From the bus thread: bluealsa's PCM at pcm_path has this volume now.
- * If it's the routed sink and not our own doing, the headset changed it. */
+ * If it's the routed sink and not our own doing, the headset changed it:
+ * SYS_BT_VOLUME goes to the UI. */
 void hiby_bt_sink_volume_changed(const char *pcm_path, int volume);
 /* On the UI thread: the volume (0..127) the headset set, false if none */
 bool hiby_bt_take_volume(int *volume);
