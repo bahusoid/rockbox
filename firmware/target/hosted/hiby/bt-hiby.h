@@ -51,7 +51,8 @@ void hiby_bt_init(void);
 /* Snapshot of the current route. Any thread. */
 void hiby_bt_get_route(struct hiby_bt_route *route);
 
-/* For the button tick: SYS_BT_PLUGGED / SYS_BT_UNPLUGGED to post, or 0. */
+/* For the button tick: SYS_BT_PLUGGED / SYS_BT_UNPLUGGED (or
+ * SYS_BT_PLAYER_SETTINGS) to post, or 0. */
 long hiby_bt_take_event(void);
 
 /* From the PCM layer (any pthread): the Bluetooth output failed and
@@ -121,6 +122,11 @@ void hiby_bt_wake(void);
 void hiby_bt_avrcp_init(void);
 void hiby_bt_avrcp_work(bool connected);
 int hiby_bt_avrcp_timeout(void);
+/* Once per request from a remote (SYS_BT_PLAYER_SETTINGS), any thread */
+bool hiby_bt_avrcp_take_post(void);
+/* What the remote asked for, on the UI thread: repeat (REPEAT_*) and
+ * shuffle (0/1), -1 for either it didn't ask to change. False if none. */
+bool hiby_bt_avrcp_take_request(int *repeat, int *shuffle);
 #endif
 
 #endif /* BT_HIBY_H */

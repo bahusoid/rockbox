@@ -42,6 +42,7 @@
 #include "yesno.h"
 #include "talk.h"
 #include "bt-hiby.h"
+#include "settings_list.h"
 
 /* Threading: everything here runs on the UI thread. Anything slow
  * (pairing, connecting, routing audio, codec changes, power scripts) is
@@ -604,6 +605,41 @@ void bt_bluealsa_change_volume(int l, int r, const char* mac)
     snprintf(cmd, sizeof(cmd), "bluealsa-cli volume '%s' %d %d >/dev/null 2>&1", pcm_path, l, r);
     system(cmd);
 }
+
+#ifdef HAVE_BT_AVRCP_METADATA
+/* As the settings menu would: the setting's own callback reshuffles or
+ * reloads what's queued up */
+void bt_apply_player_settings(void)
+{
+    const struct settings_list *setting;
+    int repeat, shuffle;
+    bool changed = false;
+
+    if (!hiby_bt_avrcp_take_request(&repeat, &shuffle))
+        return;
+
+    if (shuffle >= 0 && (bool)shuffle != global_settings.playlist_shuffle)
+    {
+        global_settings.playlist_shuffle = shuffle;
+        setting = find_setting(&global_settings.playlist_shuffle);
+        if (setting && setting->bool_setting->option_callback)
+            setting->bool_setting->option_callback(shuffle);
+        changed = true;
+    }
+
+    if (repeat >= 0 && repeat != global_settings.repeat_mode)
+    {
+        global_settings.repeat_mode = repeat;
+        setting = find_setting(&global_settings.repeat_mode);
+        if (setting && setting->choice_setting->option_callback)
+            setting->choice_setting->option_callback(repeat);
+        changed = true;
+    }
+
+    if (changed)
+        settings_save();
+}
+#endif
 
 bool bt_disable(void)
 {

@@ -88,6 +88,7 @@ static volatile int active;                     /* a sink is routed */
 /* Asked for by a remote, -1 if nothing */
 static volatile int req_repeat = -1;
 static volatile int req_shuffle = -1;
+static volatile int req_post;                   /* for the button tick */
 
 /* ---- manager thread only ---- */
 
@@ -262,6 +263,19 @@ void bt_avrcp_request(int repeat, int shuffle)
         req_repeat = repeat;
     if (shuffle >= 0)
         req_shuffle = shuffle;
+    __sync_lock_test_and_set(&req_post, 1);
+}
+
+bool hiby_bt_avrcp_take_post(void)
+{
+    return req_post && __sync_lock_test_and_set(&req_post, 0);
+}
+
+bool hiby_bt_avrcp_take_request(int *repeat, int *shuffle)
+{
+    *repeat = __sync_lock_test_and_set(&req_repeat, -1);
+    *shuffle = __sync_lock_test_and_set(&req_shuffle, -1);
+    return *repeat >= 0 || *shuffle >= 0;
 }
 
 /* ---- manager thread ---- */
