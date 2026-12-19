@@ -48,6 +48,9 @@ struct hiby_bt_route
 /* Start the manager. Once, from a Rockbox thread, after audio_init(). */
 void hiby_bt_init(void);
 
+/* A process by its name (/proc/<pid>/comm), -1 if none. Any thread. */
+pid_t hiby_bt_find_pid(const char *comm);
+
 /* Snapshot of the current route. Any thread. */
 void hiby_bt_get_route(struct hiby_bt_route *route);
 

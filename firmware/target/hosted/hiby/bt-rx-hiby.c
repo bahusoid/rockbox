@@ -689,41 +689,6 @@ static bool path_mac(const char *path, char *mac)
     return true;
 }
 
-static pid_t find_pid(const char *comm)
-{
-    DIR *d = opendir("/proc");
-    struct dirent *e;
-    pid_t pid = -1;
-
-    if (!d)
-        return -1;
-
-    while (pid < 0 && (e = readdir(d)) != NULL)
-    {
-        char path[64], name[32];
-        int fd;
-        ssize_t n;
-
-        if (!isdigit((unsigned char)e->d_name[0]))
-            continue;
-
-        snprintf(path, sizeof(path), "/proc/%.16s/comm", e->d_name);
-        fd = open(path, O_RDONLY | O_CLOEXEC);
-        if (fd < 0)
-            continue;
-        n = read(fd, name, sizeof(name) - 1);
-        close(fd);
-        if (n <= 0)
-            continue;
-        name[n] = '\0';
-        if (!strcmp(trim(name), comm))
-            pid = atoi(e->d_name);
-    }
-
-    closedir(d);
-    return pid;
-}
-
 static bool read_cmdline(pid_t pid, char *buf, size_t len)
 {
     char path[64];
@@ -783,7 +748,7 @@ static bool bluealsa_start(const char *cmd)
 {
     char sh[384];
 
-    kill_wait(find_pid("bluealsa"));
+    kill_wait(hiby_bt_find_pid("bluealsa"));
     snprintf(sh, sizeof(sh), "%s </dev/null >/dev/null 2>&1 &", cmd);
     hiby_bt_exec(sh, NULL, 0, 2000);
     return bluealsa_up(5000);
@@ -1529,7 +1494,7 @@ int bt_rx_mgr_start(void)
         return HIBY_BT_OK;
 
     /* BlueALSA as the system runs it, to put it back that way */
-    pid = find_pid("bluealsa");
+    pid = hiby_bt_find_pid("bluealsa");
     if (pid <= 0 || !read_cmdline(pid, restore_cmd, sizeof(restore_cmd)) ||
         (strstr(restore_cmd, "a2dp-sink") && !strstr(restore_cmd, "a2dp-source")))
         snprintf(restore_cmd, sizeof(restore_cmd), "%s", RX_DEFAULT_BLUEALSA);
