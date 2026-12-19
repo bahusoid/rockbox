@@ -163,6 +163,10 @@ target/hosted/hiby/bt-rx-aptx-blob.S
 #endif
 #ifdef HAVE_BT_AVRCP_METADATA
 target/hosted/hiby/bt-avrcp-hiby.c
+#ifndef HAVE_BT_AVRCP_SYS_SERVER
+target/hosted/hiby/bt-mpris-hiby.c
+target/hosted/hiby/dbus-hiby.c
+#endif
 #endif
 #endif
 #endif
