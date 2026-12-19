@@ -37,6 +37,7 @@
 #include "config.h"
 
 #include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -360,6 +361,42 @@ static char *trim(char *s)
         s[--len] = '\0';
 
     return s;
+}
+
+/* A process by its name (/proc/<pid>/comm), -1 if none */
+pid_t hiby_bt_find_pid(const char *comm)
+{
+    DIR *d = opendir("/proc");
+    struct dirent *e;
+    pid_t pid = -1;
+
+    if (!d)
+        return -1;
+
+    while (pid < 0 && (e = readdir(d)) != NULL)
+    {
+        char path[64], name[32];
+        int fd;
+        ssize_t n;
+
+        if (!isdigit((unsigned char)e->d_name[0]))
+            continue;
+
+        snprintf(path, sizeof(path), "/proc/%.16s/comm", e->d_name);
+        fd = open(path, O_RDONLY | O_CLOEXEC);
+        if (fd < 0)
+            continue;
+        n = read(fd, name, sizeof(name) - 1);
+        close(fd);
+        if (n <= 0)
+            continue;
+        name[n] = '\0';
+        if (!strcmp(trim(name), comm))
+            pid = atoi(e->d_name);
+    }
+
+    closedir(d);
+    return pid;
 }
 
 /* Value of the first "<key> value" line of text */
@@ -1165,6 +1202,20 @@ void hiby_bt_init(void)
 
     if (started)
         return;
+
+#if defined(HIBY_STOP_SYS_SERVER) && !defined(HAVE_BT_AVRCP_SYS_SERVER)
+    /* The stock sys_server daemon serves the stock player's commands.
+     * Rockbox sends it none any more: the track info player and the sink
+     * volume are ours (bt-mpris-hiby.c, volume_work()). Running, it only
+     * costs some 20 wakeups a second, and at the first Bluetooth power-on
+     * it registers a player of its own with BlueZ (and connects to the
+     * stock player's last device). The SD card stays mounted without it.
+     * Nothing restarts it: init starts it once (S50sys_server). Before
+     * anything here can power Bluetooth on. */
+    pid_t sys_server = hiby_bt_find_pid("sys_server");
+    if (sys_server > 0)
+        kill(sys_server, SIGTERM);
+#endif
 
     if (pipe(wake_pipe) < 0)
         return;
