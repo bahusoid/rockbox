@@ -369,23 +369,25 @@ int usb_dac_screen(void)
                 seeking = false;
                 break;
 
+            case ACTION_WPS_BROWSE:
             case ACTION_WPS_VOLUP:
                 adjust_volume(1);
                 break;
+            case ACTION_WPS_HOTKEY:
             case ACTION_WPS_VOLDOWN:
                 adjust_volume(-1);
                 break;
 
-            case ACTION_WPS_BROWSE:
+            case ACTION_WPS_CONTEXT:
             case ACTION_WPS_STOP:
             case ACTION_WPS_MENU:
             case ACTION_STD_CANCEL:
                 done = true;
                 break;
 
-            case ACTION_REDRAW:
-                full = true;
-                break;
+            // case ACTION_REDRAW:
+            //     full = true;
+            //     break;
 
 #ifdef HAVE_TOUCHSCREEN
             case ACTION_TOUCHSCREEN:
