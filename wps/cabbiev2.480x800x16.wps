@@ -115,7 +115,7 @@
 %T(70,0,70,75,next)
 
 %V(8,0,-,30,0)
-%al%bl%%%ar%?cc<%?St(time format)<%cH|%cI>:%cM|--:--> 
+%al%bl%%%?bc<+|%?bp<~>>%ar%?cc<%?St(time format)<%cH|%cI>:%cM|--:--> 
 
 # playtime
 %V(0,660,-,36,-)
