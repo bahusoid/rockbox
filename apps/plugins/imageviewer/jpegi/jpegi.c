@@ -114,8 +114,9 @@ static int img_mem_by_size(int width, int height)
 {
     return width * height
 #ifndef USEGSLIB 
-        * sizeof (fb_data);
+        * sizeof (fb_data)
 #endif
+    ;
 }
 
 static int img_mem(int ds)
