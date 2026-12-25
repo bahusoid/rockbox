@@ -4,12 +4,8 @@ name: HiBy R1 draft release
 on:
   workflow_dispatch:
     inputs:
-      version:
-        description: 'Version in file names (default: today, YY.MM.DD)'
-        required: false
-        type: string
       tag:
-        description: 'Release tag (default: hibyr1-<version>)'
+        description: 'Release tag (default: hibyr1-<build date>)'
         required: false
         type: string
 
@@ -27,14 +23,14 @@ jobs:
     - name: Names
       id: names
       run: |
-        version="${{ inputs.version }}"
-        [ -n "$version" ] || version="$(date -u +%y.%m.%d)"
+        version="$(date -u +%y.%m.%d)"
         tag="${{ inputs.tag }}"
         [ -n "$tag" ] || tag="hibyr1-$version"
         echo "version=$version" >> "$GITHUB_OUTPUT"
         echo "tag=$tag" >> "$GITHUB_OUTPUT"
         echo "rockbox_zip=rockbox_hibyr1_bahusoid_$version.zip" >> "$GITHUB_OUTPUT"
         echo "voice_zip=voice_en_hibyr1_bahusoid_$version.zip" >> "$GITHUB_OUTPUT"
+        echo "bootloader=bootloader.r1" >> "$GITHUB_OUTPUT"
 
     - name: Install dependencies
       run: |
@@ -84,6 +80,15 @@ jobs:
         make -j"$(nproc)"
         make fullzip
 
+    - name: Build Rockbox bootloader
+      run: |
+        mkdir bootloader-build
+        cd bootloader-build
+        ../tools/configure --target=hibyr1 --type=B
+        make -j"$(nproc)"
+        test -s bootloader.r1
+        cp bootloader.r1 ../"${{ steps.names.outputs.bootloader }}"
+
     - name: Add Cyrillic keyboards to the zip
       run: |
         mkdir -p extras/.rockbox
@@ -120,7 +125,8 @@ jobs:
           --title "HiBy R1 ${{ steps.names.outputs.version }}" \
           --notes "$notes" \
           "${{ steps.names.outputs.rockbox_zip }}" \
-          "${{ steps.names.outputs.voice_zip }}"
+          "${{ steps.names.outputs.voice_zip }}" \
+          "${{ steps.names.outputs.bootloader }}"
 
     - name: Upload log
       uses: actions/upload-artifact@v7
