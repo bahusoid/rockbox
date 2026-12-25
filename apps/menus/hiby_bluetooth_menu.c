@@ -20,7 +20,7 @@
 
 #include "config.h"
 
-#if defined(HIBY_LINUX) && !defined(SIMULATOR)
+#if defined(HAVE_HIBY_BLUETOOTH) && !defined(SIMULATOR)
 
 #include "menu.h"
 #include "lang.h"
