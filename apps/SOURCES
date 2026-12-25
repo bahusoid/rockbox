@@ -32,7 +32,7 @@ buffering.c
 voice_thread.c
 rbcodec_helpers.c
 menus/main_menu.c
-#ifdef HIBY_LINUX
+#ifdef HAVE_HIBY_BLUETOOTH
 menus/hiby_bluetooth_menu.c
 #endif
 menus/playback_menu.c

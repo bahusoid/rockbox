@@ -577,7 +577,7 @@ static struct menu_table menu_table[] = {
     { "radio", &fm },
 #endif
     { "playlists", &playlists },
-#if defined(HIBY_LINUX) && !defined(SIMULATOR)
+#if defined(HAVE_HIBY_BLUETOOTH) && !defined(SIMULATOR)
     { "bluetooth", &hiby_bluetooth_root_item },
 #endif
     { "plugins", &rocks_browser },
