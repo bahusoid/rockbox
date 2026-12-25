@@ -1,0 +1,130 @@
+name: HiBy R1 draft release
+
+# Manual only: Actions tab -> "HiBy R1 draft release" -> Run workflow
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version in file names (default: today, YY.MM.DD)'
+        required: false
+        type: string
+      tag:
+        description: 'Release tag (default: hibyr1-<version>)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    name: Build and draft HiBy R1 release
+
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Names
+      id: names
+      run: |
+        version="${{ inputs.version }}"
+        [ -n "$version" ] || version="$(date -u +%y.%m.%d)"
+        tag="${{ inputs.tag }}"
+        [ -n "$tag" ] || tag="hibyr1-$version"
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+        echo "tag=$tag" >> "$GITHUB_OUTPUT"
+        echo "rockbox_zip=rockbox_hibyr1_bahusoid_$version.zip" >> "$GITHUB_OUTPUT"
+        echo "voice_zip=voice_en_hibyr1_bahusoid_$version.zip" >> "$GITHUB_OUTPUT"
+
+    - name: Install dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y automake bison build-essential ccache flex libc6-dev libgmp3-dev libmpfr-dev \
+        libsdl1.2-dev libtool-bin texinfo zip gawk wget libmpc-dev gettext gtk-doc-tools \
+        perl festival festvox-kallpc16k
+
+    - name: root suid tar
+      # workaround for caching system files
+      run: sudo chown root /bin/tar && sudo chmod u+s /bin/tar
+
+    # Same cache as build.yml (MIPS toolchain, arch y)
+    - name: Restore toolchain
+      id: cache-before
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          /tmp/local
+        key: ${{ runner.os }}-toolchain-y-${{ hashFiles('tools/rockboxdev.sh') }}
+        restore-keys: |
+          ${{ runner.os }}-toolchain-y-
+
+    - name: Run rockboxdev.sh
+      if: steps.cache-before.outputs.cache-hit != 'true'
+      run: |
+        cd tools
+        chmod +x rockboxdev.sh
+        sudo ./rockboxdev.sh --target=y --prefix=/tmp/local
+
+    - name: Cache toolchain
+      if: steps.cache-before.outputs.cache-hit != 'true'
+      uses: actions/cache@v6
+      with:
+        path: |
+          /tmp/local
+        key: ${{ runner.os }}-toolchain-y-${{ hashFiles('tools/rockboxdev.sh') }}
+
+    - name: Add /tmp/local/bin to PATH
+      run: echo "/tmp/local/bin" >> "$GITHUB_PATH"
+
+    - name: Build Rockbox (fullzip)
+      run: |
+        mkdir build
+        cd build
+        ../tools/configure --target=hibyr1 --type=N
+        make -j"$(nproc)"
+        make fullzip
+
+    - name: Add Cyrillic keyboards to the zip
+      run: |
+        mkdir -p extras/.rockbox
+        cp docs/mods/keyboards/cyryllic_alphabet_10x9.kbd \
+           docs/mods/keyboards/cyryllic_qwerty_10x9.kbd extras/.rockbox/
+        (cd extras && zip -X -9 -r ../build/rockbox-full.zip .rockbox)
+        cp build/rockbox-full.zip "${{ steps.names.outputs.rockbox_zip }}"
+        unzip -l "${{ steps.names.outputs.rockbox_zip }}" | grep '\.kbd$'
+
+    # See docs/mods/voice_gen_examples.md (Festival). Generated in its own
+    # directory, not in build/, so the voice stays out of the Rockbox zip.
+    - name: Build English voice (Festival)
+      run: |
+        make -C build voicetools
+        mkdir voice
+        cd voice
+        echo "(voice_kal_diphone)" > festival-prolog.scm
+        ../tools/voice.pl -B=../build/apps/lang/voicestrings.zip -l=english -s=festival -S='' \
+          -e=../tools/rbspeexenc -E='-q 7 -c 10'
+        test -s english.voice
+        test -s english.lng.talk
+        mkdir -p pkg/.rockbox/langs
+        cp english.voice english.lng.talk pkg/.rockbox/langs/
+        (cd pkg && zip -X -9 -r "../../${{ steps.names.outputs.voice_zip }}" .rockbox)
+
+    - name: Create draft release
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        notes="Automated HiBy R1 build from \`${GITHUB_REF_NAME}\` (${GITHUB_SHA::10})."
+        gh release create "${{ steps.names.outputs.tag }}" \
+          --draft \
+          --target "$GITHUB_SHA" \
+          --title "HiBy R1 ${{ steps.names.outputs.version }}" \
+          --notes "$notes" \
+          "${{ steps.names.outputs.rockbox_zip }}" \
+          "${{ steps.names.outputs.voice_zip }}"
+
+    - name: Upload log
+      uses: actions/upload-artifact@v7
+      if: failure()
+      with:
+        name: hibyr1-release-logs
+        path: /tmp/rbdev-build/*.log
