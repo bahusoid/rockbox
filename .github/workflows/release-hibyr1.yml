@@ -18,119 +18,197 @@ jobs:
     name: Build and draft HiBy R1 release
 
     steps:
-    - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
 
-    - name: Names
-      id: names
-      run: |
-        version="$(date -u +%y.%m.%d)"
-        tag="${{ inputs.tag }}"
-        [ -n "$tag" ] || tag="hibyr1-$version"
-        echo "version=$version" >> "$GITHUB_OUTPUT"
-        echo "tag=$tag" >> "$GITHUB_OUTPUT"
-        echo "rockbox_zip=rockbox_hibyr1_bahusoid_$version.zip" >> "$GITHUB_OUTPUT"
-        echo "voice_zip=voice_en_hibyr1_bahusoid_$version.zip" >> "$GITHUB_OUTPUT"
-        echo "bootloader=bootloader.r1" >> "$GITHUB_OUTPUT"
+      - name: Names
+        id: names
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          version="$(date -u +%y.%m.%d)"
+          tag="$RELEASE_TAG"
+          [ -n "$tag" ] || tag="hibyr1-$version"
+          {
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "rockbox_zip=rockbox_hibyr1_bahusoid_$version.zip"
+            echo "voice_zip=voice_en_hibyr1_bahusoid_$version.zip"
+            echo "bootloader=bootloader.r1"
+            echo "hibyr1_1_8b2_zip=hibyr1_1.8b2_bahusoid_rb_$version.zip"
+            echo "hibyr1_2_0_zip=hibyr1_2.0_bahusoid_rb_$version.zip"
+            echo "sonix_1_3_4_zip=sonix_1.3.4_bahusoid_rb_$version.zip"
+          } >> "$GITHUB_OUTPUT"
 
-    - name: Install dependencies
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y automake bison build-essential ccache flex libc6-dev libgmp3-dev libmpfr-dev \
-        libsdl1.2-dev libtool-bin texinfo zip gawk wget libmpc-dev gettext gtk-doc-tools \
-        perl festival festvox-kallpc16k
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y automake bison build-essential ccache flex libc6-dev libgmp3-dev libmpfr-dev \
+          libsdl1.2-dev libtool-bin texinfo zip gawk wget libmpc-dev gettext gtk-doc-tools \
+          perl festival festvox-kallpc16k p7zip-full squashfs-tools genisoimage
 
-    - name: root suid tar
-      # workaround for caching system files
-      run: sudo chown root /bin/tar && sudo chmod u+s /bin/tar
+      - name: root suid tar
+        # workaround for caching system files
+        run: sudo chown root /bin/tar && sudo chmod u+s /bin/tar
+      
+      # Same cache as build.yml (MIPS toolchain, arch y)
+      - name: Restore toolchain
+        id: cache-before
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            /tmp/local
+          key: ${{ runner.os }}-toolchain-y-${{ hashFiles('tools/rockboxdev.sh') }}
+          restore-keys: |
+            ${{ runner.os }}-toolchain-y-
 
-    # Same cache as build.yml (MIPS toolchain, arch y)
-    - name: Restore toolchain
-      id: cache-before
-      uses: actions/cache/restore@v6
-      with:
-        path: |
-          /tmp/local
-        key: ${{ runner.os }}-toolchain-y-${{ hashFiles('tools/rockboxdev.sh') }}
-        restore-keys: |
-          ${{ runner.os }}-toolchain-y-
+      - name: Run rockboxdev.sh
+        if: steps.cache-before.outputs.cache-hit != 'true'
+        run: |
+          cd tools
+          chmod +x rockboxdev.sh
+          sudo ./rockboxdev.sh --target=y --prefix=/tmp/local
+          sudo chown -R "$(id -u):$(id -g)" /tmp/local
+          sudo chmod -R u=rwX,go=rX /tmp/local
 
-    - name: Run rockboxdev.sh
-      if: steps.cache-before.outputs.cache-hit != 'true'
-      run: |
-        cd tools
-        chmod +x rockboxdev.sh
-        sudo ./rockboxdev.sh --target=y --prefix=/tmp/local
+      - name: Cache toolchain
+        if: steps.cache-before.outputs.cache-hit != 'true'
+        uses: actions/cache@v6
+        with:
+          path: |
+            /tmp/local
+          key: ${{ runner.os }}-toolchain-y-${{ hashFiles('tools/rockboxdev.sh') }}
 
-    - name: Cache toolchain
-      if: steps.cache-before.outputs.cache-hit != 'true'
-      uses: actions/cache@v6
-      with:
-        path: |
-          /tmp/local
-        key: ${{ runner.os }}-toolchain-y-${{ hashFiles('tools/rockboxdev.sh') }}
+      - name: Add /tmp/local/bin to PATH
+        run: echo "/tmp/local/bin" >> "$GITHUB_PATH"
 
-    - name: Add /tmp/local/bin to PATH
-      run: echo "/tmp/local/bin" >> "$GITHUB_PATH"
+      - name: Build Rockbox (fullzip)
+        run: |
+          mkdir build
+          cd build
+          ../tools/configure --target=hibyr1 --type=N
+          make -j"$(nproc)"
+          make fullzip
 
-    - name: Build Rockbox (fullzip)
-      run: |
-        mkdir build
-        cd build
-        ../tools/configure --target=hibyr1 --type=N
-        make -j"$(nproc)"
-        make fullzip
+      - name: Build Rockbox bootloader
+        run: |
+          mkdir bootloader-build
+          cd bootloader-build
+          ../tools/configure --target=hibyr1 --type=B
+          make -j"$(nproc)"
+          test -s bootloader.r1
+          cp bootloader.r1 ../"${{ steps.names.outputs.bootloader }}"
 
-    - name: Build Rockbox bootloader
-      run: |
-        mkdir bootloader-build
-        cd bootloader-build
-        ../tools/configure --target=hibyr1 --type=B
-        make -j"$(nproc)"
-        test -s bootloader.r1
-        cp bootloader.r1 ../"${{ steps.names.outputs.bootloader }}"
+      - name: Patch stock and Sonix firmware
+        run: |
+          cp "${{ steps.names.outputs.bootloader }}" tools/r1_patcher/bootloader.r1
+          cd tools/r1_patcher
+          chmod +x r1_patcher.sh patch_of_fw.sh patch_sonix_fw.sh
+          curl --fail --location --retry 3 \
+            -o r1_stock_1.8b2.upt \
+            "https://github.com/bahusoid/rockbox/releases/download/x1600_hiby_v1/r1_stock_1.8b2.upt"
+          curl --fail --location --retry 3 \
+            -o r1_stock_2.0.upt \
+            "https://github.com/bahusoid/rockbox/releases/download/x1600_hiby_v1/r1_stock_2.0.upt"
+          curl --fail --location --retry 3 \
+            -o r1.upt \
+            "https://github.com/Tartarus6/sonix-player/releases/download/v1.3.4/r1.upt"
+          
+          ./patch_of_fw.sh r1_stock_1.8b2.upt
+          ./patch_of_fw.sh r1_stock_2.0.upt
+          ./patch_sonix_fw.sh r1.upt
+          test -s r1_stock_1.8b2_rb.upt
+          test -s r1_stock_2.0_rb.upt
+          test -s r1_rb.upt
+          cd ../..
+          
+          cp tools/r1_patcher/r1_stock_1.8b2_rb.upt r1.upt
+          zip -j -q "${{ steps.names.outputs.hibyr1_1_8b2_zip }}" r1.upt
+          unzip -tq "${{ steps.names.outputs.hibyr1_1_8b2_zip }}"
+          
+          cp tools/r1_patcher/r1_stock_2.0_rb.upt r1.upt
+          zip -j -q "${{ steps.names.outputs.hibyr1_2_0_zip }}" r1.upt
+          unzip -tq "${{ steps.names.outputs.hibyr1_2_0_zip }}"
+          
+          cp tools/r1_patcher/r1_rb.upt r1.upt
+          zip -j -q "${{ steps.names.outputs.sonix_1_3_4_zip }}" r1.upt
+          unzip -tq "${{ steps.names.outputs.sonix_1_3_4_zip }}"
+          rm r1.upt
 
-    - name: Add Cyrillic keyboards to the zip
-      run: |
-        mkdir -p extras/.rockbox
-        cp docs/mods/keyboards/cyryllic_alphabet_10x9.kbd \
-           docs/mods/keyboards/cyryllic_qwerty_10x9.kbd extras/.rockbox/
-        (cd extras && zip -X -9 -r ../build/rockbox-full.zip .rockbox)
-        cp build/rockbox-full.zip "${{ steps.names.outputs.rockbox_zip }}"
-        unzip -l "${{ steps.names.outputs.rockbox_zip }}" | grep '\.kbd$'
+      - name: Add Cyrillic keyboards to the zip
+        run: |
+          mkdir -p extras/.rockbox
+          cp docs/mods/keyboards/cyryllic_alphabet_10x9.kbd \
+             docs/mods/keyboards/cyryllic_qwerty_10x9.kbd extras/.rockbox/
+          (cd extras && zip -X -9 -r ../build/rockbox-full.zip .rockbox)
+          cp build/rockbox-full.zip "${{ steps.names.outputs.rockbox_zip }}"
+          unzip -l "${{ steps.names.outputs.rockbox_zip }}" | grep '\.kbd$'
+      
+      # See docs/mods/voice_gen_examples.md (Festival). Generated in its own
+      # directory, not in build/, so the voice stays out of the Rockbox zip.
+      - name: Build English voice (Festival)
+        run: |
+          make -C build voicetools
+          mkdir voice
+          cd voice
+          echo "(voice_kal_diphone)" > festival-prolog.scm
+          ../tools/voice.pl -B=../build/apps/lang/voicestrings.zip -l=english -s=festival -S='' \
+            -e=../tools/rbspeexenc -E='-q 7 -c 10'
+          test -s english.voice
+          test -s english.lng.talk
+          mkdir -p pkg/.rockbox/langs
+          cp english.voice english.lng.talk pkg/.rockbox/langs/
+          (cd pkg && zip -X -9 -r "../../${{ steps.names.outputs.voice_zip }}" .rockbox)
 
-    # See docs/mods/voice_gen_examples.md (Festival). Generated in its own
-    # directory, not in build/, so the voice stays out of the Rockbox zip.
-    - name: Build English voice (Festival)
-      run: |
-        make -C build voicetools
-        mkdir voice
-        cd voice
-        echo "(voice_kal_diphone)" > festival-prolog.scm
-        ../tools/voice.pl -B=../build/apps/lang/voicestrings.zip -l=english -s=festival -S='' \
-          -e=../tools/rbspeexenc -E='-q 7 -c 10'
-        test -s english.voice
-        test -s english.lng.talk
-        mkdir -p pkg/.rockbox/langs
-        cp english.voice english.lng.talk pkg/.rockbox/langs/
-        (cd pkg && zip -X -9 -r "../../${{ steps.names.outputs.voice_zip }}" .rockbox)
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          release_base="https://github.com/bahusoid/rockbox/releases/download/${{ steps.names.outputs.tag }}"
+          short_sha="${GITHUB_SHA:0:10}"
+          notes=$(cat <<EOF
+          Automated HiBy R1 build from \`${GITHUB_REF_NAME}\` (${short_sha}).
+          
+          ### Downloads for HiBy R1
+          
+          * Rockbox: [${{ steps.names.outputs.rockbox_zip }}](${release_base}/${{ steps.names.outputs.rockbox_zip }})
+          * 2.0 firmware with modified Rockbox bootloader: [${{ steps.names.outputs.hibyr1_2_0_zip }}](${release_base}/${{ steps.names.outputs.hibyr1_2_0_zip }})
+          * Themes: [Rockbox HiBy R1 Themes](https://themes.rockbox.org/index.php?target=hibyr1)
+          
+          **Extras (if unsure, skip these):**
+            * Bootloader: [${{ steps.names.outputs.bootloader }}](${release_base}/${{ steps.names.outputs.bootloader }})
+            * Modified patcher: [r1_patcher.sh](https://github.com/bahusoid/rockbox/blob/${GITHUB_REF_NAME}/tools/r1_patcher/r1_patcher.sh)
+            * Voice: [${{ steps.names.outputs.voice_zip }}](${release_base}/${{ steps.names.outputs.voice_zip }})
+            * 1.8b2 firmware with modified Rockbox bootloader: [${{ steps.names.outputs.hibyr1_1_8b2_zip }}](${release_base}/${{ steps.names.outputs.hibyr1_1_8b2_zip }})
+            * Sonix 1.3.4 firmware with modified Rockbox bootloader: [${{ steps.names.outputs.sonix_1_3_4_zip }}](${release_base}/${{ steps.names.outputs.sonix_1_3_4_zip }})
+          EOF
+          )
+          assets=(
+            "${{ steps.names.outputs.rockbox_zip }}"
+            "${{ steps.names.outputs.voice_zip }}"
+            "${{ steps.names.outputs.bootloader }}"
+            "${{ steps.names.outputs.hibyr1_1_8b2_zip }}"
+            "${{ steps.names.outputs.hibyr1_2_0_zip }}"
+            "${{ steps.names.outputs.sonix_1_3_4_zip }}"
+          )
+          if gh release view "${{ steps.names.outputs.tag }}" >/dev/null 2>&1; then
+            gh release edit "${{ steps.names.outputs.tag }}" \
+              --draft \
+              --target "$GITHUB_SHA" \
+              --title "HiBy R1 ${{ steps.names.outputs.version }}" \
+              --notes "$notes"
+            gh release upload "${{ steps.names.outputs.tag }}" --clobber "${assets[@]}"
+          else
+            gh release create "${{ steps.names.outputs.tag }}" \
+              --draft \
+              --target "$GITHUB_SHA" \
+              --title "HiBy R1 ${{ steps.names.outputs.version }}" \
+              --notes "$notes" \
+              "${assets[@]}"
+          fi
 
-    - name: Create draft release
-      env:
-        GH_TOKEN: ${{ github.token }}
-      run: |
-        notes="Automated HiBy R1 build from \`${GITHUB_REF_NAME}\` (${GITHUB_SHA::10})."
-        gh release create "${{ steps.names.outputs.tag }}" \
-          --draft \
-          --target "$GITHUB_SHA" \
-          --title "HiBy R1 ${{ steps.names.outputs.version }}" \
-          --notes "$notes" \
-          "${{ steps.names.outputs.rockbox_zip }}" \
-          "${{ steps.names.outputs.voice_zip }}" \
-          "${{ steps.names.outputs.bootloader }}"
-
-    - name: Upload log
-      uses: actions/upload-artifact@v7
-      if: failure()
-      with:
-        name: hibyr1-release-logs
-        path: /tmp/rbdev-build/*.log
+      - name: Upload log
+        uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: hibyr1-release-logs
+          path: /tmp/rbdev-build/*.log
