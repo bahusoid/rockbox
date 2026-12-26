@@ -13,7 +13,14 @@ permissions:
   contents: write
 
 jobs:
+  toolchain-y:
+    name: Toolchain MIPS Linux
+    uses: ./.github/workflows/build-toolchain.yml
+    with:
+      arch: y
+
   release:
+    needs: toolchain-y
     runs-on: ubuntu-latest
     name: Build and draft HiBy R1 release
 
@@ -50,33 +57,19 @@ jobs:
         # workaround for caching system files
         run: sudo chown root /bin/tar && sudo chmod u+s /bin/tar
       
-      # Same cache as build.yml (MIPS toolchain, arch y)
       - name: Restore toolchain
-        id: cache-before
+        id: toolchain-cache
         uses: actions/cache/restore@v6
         with:
           path: |
             /tmp/local
           key: ${{ runner.os }}-toolchain-y-${{ hashFiles('tools/rockboxdev.sh') }}
-          restore-keys: |
-            ${{ runner.os }}-toolchain-y-
 
-      - name: Run rockboxdev.sh
-        if: steps.cache-before.outputs.cache-hit != 'true'
+      - name: Require toolchain cache
+        if: steps.toolchain-cache.outputs.cache-hit != 'true'
         run: |
-          cd tools
-          chmod +x rockboxdev.sh
-          sudo ./rockboxdev.sh --target=y --prefix=/tmp/local
-          sudo chown -R "$(id -u):$(id -g)" /tmp/local
-          sudo chmod -R u=rwX,go=rX /tmp/local
-
-      - name: Cache toolchain
-        if: steps.cache-before.outputs.cache-hit != 'true'
-        uses: actions/cache@v6
-        with:
-          path: |
-            /tmp/local
-          key: ${{ runner.os }}-toolchain-y-${{ hashFiles('tools/rockboxdev.sh') }}
+          echo "::error::Required y toolchain cache was not found"
+          exit 1
 
       - name: Add /tmp/local/bin to PATH
         run: echo "/tmp/local/bin" >> "$GITHUB_PATH"
