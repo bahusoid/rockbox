@@ -227,7 +227,7 @@ gettool() {
             ;;
 
         zlib)
-            url="https://www.zlib.net/fossils"
+            url="https://github.com/madler/zlib/releases/download/v${version}/"
             ext="tar.gz"
             ;;
 
