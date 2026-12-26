@@ -1,0 +1,110 @@
+name: Build Rockbox target
+
+on:
+  workflow_call:
+    inputs:
+      name:
+        required: true
+        type: string
+      arch:
+        required: true
+        type: string
+      platform:
+        required: true
+        type: string
+      type:
+        required: false
+        type: string
+        default: N
+      container:
+        required: false
+        type: string
+        default: ''
+
+jobs:
+  toolchain:
+    name: Toolchain ${{ inputs.arch }}
+    uses: ./.github/workflows/build-toolchain.yml
+    with:
+      arch: ${{ inputs.arch }}
+
+  build:
+    needs: toolchain
+    runs-on: ubuntu-latest
+    container: ${{ inputs.container }}
+    name: ${{ inputs.name }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Prepare container
+        if: inputs.container != ''
+        run: |
+          apt-get update
+          apt-get install -y sudo
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y automake bison build-essential ccache flex libc6-dev libgmp3-dev libmpfr-dev \
+          libsdl1.2-dev libtool-bin texinfo zip gawk wget libmpc-dev gettext gtk-doc-tools
+
+      - name: root suid tar
+        run: sudo chown root /bin/tar && sudo chmod u+s /bin/tar
+
+      - name: Restore toolchain dependencies
+        id: toolchain-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: /tmp/local
+          key: ${{ runner.os }}-toolchain-${{ inputs.arch }}-${{ hashFiles('tools/rockboxdev.sh') }}
+
+      - name: Require toolchain cache
+        if: steps.toolchain-cache.outputs.cache-hit != 'true'
+        run: |
+          echo "::error::Required ${{ inputs.arch }} toolchain cache was not found"
+          exit 1
+
+      - name: Add /tmp/local/bin to PATH
+        run: echo "/tmp/local/bin" >> $GITHUB_PATH
+
+      - name: Build Rockbox
+        run: |
+          mkdir build
+          cd build
+          ../tools/configure --target=${{ inputs.platform }} --type=${{ inputs.type }}
+          make -j
+          make zip
+
+      - name: Upload build
+        uses: actions/upload-artifact@v7
+        if: inputs.type != 'B'
+        with:
+          name: ${{ inputs.name }}.zip
+          path: build/rockbox.zip
+
+      - name: Upload bootloader
+        uses: actions/upload-artifact@v7
+        if: inputs.type == 'B'
+        with:
+          name: ${{ inputs.name }}.zip
+          path: build/bootloader*
+
+      - name: Upload debug files
+        if: github.event.inputs.upload_debug
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.name }}-debug
+          path: |
+            build/**/*.elf
+            build/**/*.map
+            build/**/*.log
+            build/**/*.dmp
+            build/**/*.dump
+
+      - name: Upload log
+        uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: ${{ inputs.name }}Logs
+          path: /tmp/rbdev-build/*.log
